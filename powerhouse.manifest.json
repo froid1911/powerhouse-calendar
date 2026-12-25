@@ -1,0 +1,212 @@
+{
+  "name": "powerhouse-calendar",
+  "description": "A Discord-style chat: every drive is a server with channels, roles, voice rooms and search, and history scales to millions of messages.",
+  "category": "Communication",
+  "publisher": {
+    "name": "froid1911",
+    "url": "https://github.com/froid1911"
+  },
+  "documentModels": [
+    {
+      "id": "powerchat/chat-server",
+      "name": "Chat Server"
+    },
+    {
+      "id": "powerchat/message-bucket",
+      "name": "Message Bucket"
+    },
+    {
+      "id": "powerchat/conversation",
+      "name": "Conversation"
+    },
+    {
+      "id": "powerchat/meeting",
+      "name": "Meeting"
+    }
+  ],
+  "apps": [
+    {
+      "id": "power-chat",
+      "name": "Power Chat",
+      "documentTypes": ["powerhouse/document-drive"]
+    }
+  ],
+  "editors": [
+    {
+      "id": "chat-server-editor",
+      "name": "Chat Server Editor",
+      "documentTypes": ["powerchat/chat-server"]
+    },
+    {
+      "id": "message-bucket-editor",
+      "name": "Message Bucket Editor",
+      "documentTypes": ["powerchat/message-bucket"]
+    }
+  ],
+  "processors": [
+    {
+      "id": "message-index",
+      "name": "Message Index"
+    }
+  ],
+  "subgraphs": [
+    {
+      "id": "power-chat-api",
+      "name": "power-chat-api"
+    }
+  ],
+  "pieces": [
+    {
+      "id": "@froid1911/piece-power-chat",
+      "name": "Power Chat"
+    }
+  ],
+  "config": [
+    {
+      "name": "GIPHY_API_KEY",
+      "type": "secret",
+      "description": "Giphy API key. Turns on GIF search in the composer; without it the GIF button stays hidden. Searches go through the Power Chat API, which keeps the key.",
+      "required": false
+    },
+    {
+      "name": "GIPHY_RATING",
+      "type": "var",
+      "description": "The highest Giphy content rating shown: g, pg, pg-13 or r.",
+      "default": "r"
+    },
+    {
+      "name": "GIPHY_MAX_CALLS_PER_HOUR",
+      "type": "var",
+      "description": "Giphy calls this Switchboard may make an hour, shared by everyone on it. Answers are cached for an hour; past the budget, earlier answers are served. A Giphy beta key allows 100.",
+      "default": "100"
+    },
+    {
+      "name": "POWER_CHAT_MAX_FILE_MB",
+      "type": "var",
+      "description": "The largest file, in megabytes, a message may carry.",
+      "default": "8"
+    },
+    {
+      "name": "POWER_CHAT_BLOCKED_FILE_TYPES",
+      "type": "var",
+      "description": "File extensions nobody may send, comma-separated, such as exe,msi,bat,scr."
+    },
+    {
+      "name": "CLAMAV_HOST",
+      "type": "var",
+      "description": "A clamd server to scan files with before anyone downloads them. Unset, files aren't scanned."
+    },
+    {
+      "name": "CLAMAV_PORT",
+      "type": "var",
+      "description": "The clamd server's TCP port.",
+      "default": "3310"
+    },
+    {
+      "name": "CLAMAV_TIMEOUT_MS",
+      "type": "var",
+      "description": "How long to wait for clamd before holding a file back.",
+      "default": "30000"
+    },
+    {
+      "name": "LIVEKIT_URL",
+      "type": "var",
+      "description": "The LiveKit server that carries voice channels, such as wss://voice.example.com. Voice needs this address, the key and the secret; without them the app hides voice channels."
+    },
+    {
+      "name": "LIVEKIT_API_KEY",
+      "type": "var",
+      "description": "The LiveKit server's API key."
+    },
+    {
+      "name": "LIVEKIT_API_SECRET",
+      "type": "secret",
+      "description": "The secret of that API key. The Power Chat API signs entry passes with it and never hands it out.",
+      "required": false
+    },
+    {
+      "name": "RECORDING_S3_ENDPOINT",
+      "type": "var",
+      "description": "The object storage recordings of calls go to, such as https://fsn1.your-objectstorage.com. Recording needs voice, this storage and a transcription key; without them the Record button stays hidden."
+    },
+    {
+      "name": "RECORDING_S3_REGION",
+      "type": "var",
+      "description": "The region of that storage."
+    },
+    {
+      "name": "RECORDING_S3_BUCKET",
+      "type": "var",
+      "description": "The bucket recordings go to. It must not be public."
+    },
+    {
+      "name": "RECORDING_S3_PREFIX",
+      "type": "var",
+      "description": "Put before the name of every recording in the bucket."
+    },
+    {
+      "name": "RECORDING_S3_ACCESS_KEY",
+      "type": "var",
+      "description": "The storage's access key."
+    },
+    {
+      "name": "RECORDING_S3_SECRET_KEY",
+      "type": "secret",
+      "description": "The secret of that access key.",
+      "required": false
+    },
+    {
+      "name": "RECORDING_KEEP_DAYS",
+      "type": "var",
+      "description": "Days until the sound of a recording is deleted, 1 to 365. The text stays.",
+      "default": "30"
+    },
+    {
+      "name": "OPENROUTER_API_KEY",
+      "type": "secret",
+      "description": "This environment's OpenRouter key, which recorded calls are transcribed and summed up with. A Vetra Studio environment has one already. Only providers that store neither sound nor text are used.",
+      "required": false
+    },
+    {
+      "name": "TRANSCRIPTION_API_KEY",
+      "type": "secret",
+      "description": "A key for transcription alone, used instead of OPENROUTER_API_KEY.",
+      "required": false
+    },
+    {
+      "name": "TRANSCRIPTION_URL",
+      "type": "var",
+      "description": "Another transcription service with the same interface as OpenRouter. It needs TRANSCRIPTION_API_KEY."
+    },
+    {
+      "name": "TRANSCRIPTION_MODEL",
+      "type": "var",
+      "description": "The transcription model.",
+      "default": "cohere/transcribe-2"
+    },
+    {
+      "name": "TRANSCRIPTION_LANGUAGE",
+      "type": "var",
+      "description": "The language spoken in calls, as a two-letter code.",
+      "default": "en"
+    },
+    {
+      "name": "MEETING_SUMMARY_MODEL",
+      "type": "var",
+      "description": "The text model that sums up a recorded meeting on its way to a knowledge vault, as OpenRouter names it.",
+      "default": "anthropic/claude-haiku-5.5"
+    },
+    {
+      "name": "MEETING_SUMMARY_API_KEY",
+      "type": "secret",
+      "description": "A key for summaries alone, used instead of OPENROUTER_API_KEY. Without either, meetings go to the vault without a summary.",
+      "required": false
+    },
+    {
+      "name": "MEETING_SUMMARY_URL",
+      "type": "var",
+      "description": "Another service with OpenRouter's chat interface; it needs MEETING_SUMMARY_API_KEY.",
+      "default": "https://openrouter.ai/api/v1"
+    }
+  ]
+}

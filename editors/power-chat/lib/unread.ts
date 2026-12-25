@@ -1,0 +1,300 @@
+/**
+ * Unread messages and mentions per server, for the person looking: the
+ * channel dots and mention counts in the app, and the drive's badge in
+ * Connect's home page and sidebar.
+ *
+ * One store at module level serves both, so they share one request per
+ * server and the badge clears the moment the app marks a channel read. A
+ * watched server is asked again every 30 seconds and when the window gets
+ * focus; the app's live events count new messages in between.
+ */
+import type { DriveBadge } from "document-model";
+import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { ChatApi, type Unread, useGraphqlBase } from "./api.js";
+import { useMe } from "./identity.js";
+import { badgeDrive } from "./talks.js";
+import { useTalks } from "./use-talks.js";
+import { usePushSignOut } from "./push-browser.js";
+
+/** What the store needs of the API client. */
+export type UnreadSource = Pick<
+  ChatApi,
+  "graphqlBase" | "viewerId" | "unread" | "markRead"
+>;
+
+type Entry = {
+  value: Unread | null;
+  listeners: Set<() => void>;
+  timer: ReturnType<typeof setInterval> | null;
+  source: UnreadSource;
+  serverId: string;
+  /** Bumped by every change made here, so a slower answer can't undo it. */
+  version: number;
+  asking: boolean;
+  /** Asked again while a question was open: ask once more when it's answered. */
+  again: boolean;
+};
+
+const keyOf = (source: UnreadSource, serverId: string) =>
+  `${source.graphqlBase}|${serverId}|${source.viewerId ?? ""}`;
+
+/** Sets one channel's counts and keeps the totals in step. */
+function withChannel(
+  value: Unread,
+  channelId: string,
+  change: (counts: { unread: number; mentions: number }) => {
+    unread: number;
+    mentions: number;
+  },
+): Unread {
+  const channels = value.channels.map((c) =>
+    c.channelId === channelId ? { ...c, ...change(c) } : c,
+  );
+  return {
+    ...value,
+    channels,
+    unread: channels.reduce((sum, c) => sum + (c.muted ? 0 : c.unread), 0),
+    mentions: channels.reduce((sum, c) => sum + c.mentions, 0),
+  };
+}
+
+export function createUnreadStore(pollMs: number) {
+  const entries = new Map<string, Entry>();
+
+  const emit = (entry: Entry) => {
+    for (const listener of entry.listeners) listener();
+  };
+
+  const ask = (entry: Entry) => {
+    if (entry.asking) {
+      entry.again = true;
+      return;
+    }
+    entry.asking = true;
+    entry.again = false;
+    const version = entry.version;
+    entry.source
+      .unread(entry.serverId)
+      .then((value) => {
+        // Changed here since the question was asked: the next answer counts.
+        if (entry.version !== version) return;
+        entry.value = value;
+        emit(entry);
+      })
+      .catch(() => {
+        // Offline or refused: keep what we have and try at the next poll.
+      })
+      .finally(() => {
+        entry.asking = false;
+        if (entry.again) ask(entry);
+      });
+  };
+
+  const change = (
+    source: UnreadSource,
+    serverId: string,
+    update: (value: Unread) => Unread,
+  ) => {
+    const entry = entries.get(keyOf(source, serverId));
+    if (!entry?.value) return undefined;
+    entry.version++;
+    entry.value = update(entry.value);
+    emit(entry);
+    return entry;
+  };
+
+  const refreshAll = () => {
+    for (const entry of entries.values()) {
+      if (entry.listeners.size > 0) ask(entry);
+    }
+  };
+  let windowWatched = false;
+  const watchWindow = () => {
+    if (windowWatched || typeof window === "undefined") return;
+    windowWatched = true;
+    window.addEventListener("focus", refreshAll);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) refreshAll();
+    });
+  };
+
+  return {
+    /** Follows a server's counts; returns the function that stops following. */
+    watch(source: UnreadSource, serverId: string, listener: () => void) {
+      const key = keyOf(source, serverId);
+      let entry = entries.get(key);
+      if (!entry) {
+        entry = {
+          value: null,
+          listeners: new Set(),
+          timer: null,
+          source,
+          serverId,
+          version: 0,
+          asking: false,
+          again: false,
+        };
+        entries.set(key, entry);
+      }
+      const watched = entry;
+      watched.source = source;
+      watched.listeners.add(listener);
+      if (!watched.timer) {
+        watched.timer = setInterval(() => ask(watched), pollMs);
+        ask(watched);
+      }
+      watchWindow();
+      return () => {
+        watched.listeners.delete(listener);
+        if (watched.listeners.size === 0 && watched.timer) {
+          clearInterval(watched.timer);
+          watched.timer = null;
+        }
+      };
+    },
+
+    get(source: UnreadSource, serverId: string): Unread | null {
+      return entries.get(keyOf(source, serverId))?.value ?? null;
+    },
+
+    /** Asks the server again now. */
+    refresh(source: UnreadSource, serverId: string) {
+      const entry = entries.get(keyOf(source, serverId));
+      if (entry) ask(entry);
+    },
+
+    /** Clears a channel at once, tells the server, then asks again. */
+    markRead(
+      source: UnreadSource,
+      serverId: string,
+      channelId: string,
+      at?: string,
+    ) {
+      const entry = entries.get(keyOf(source, serverId));
+      if (entry) {
+        // Even with nothing known yet: an answer asked for before this read
+        // may still count the channel.
+        entry.version++;
+        if (entry.value) {
+          entry.value = withChannel(entry.value, channelId, () => ({
+            unread: 0,
+            mentions: 0,
+          }));
+          emit(entry);
+        }
+      }
+      void source
+        .markRead(serverId, channelId, at)
+        .then(() => {
+          if (entry) ask(entry);
+        })
+        .catch(() => {});
+    },
+
+    /** Counts a message that just arrived, before the next answer does. */
+    bump(
+      source: UnreadSource,
+      serverId: string,
+      channelId: string,
+      mention: boolean,
+    ) {
+      change(source, serverId, (value) =>
+        withChannel(value, channelId, (c) => ({
+          unread: c.unread + 1,
+          mentions: c.mentions + (mention ? 1 : 0),
+        })),
+      );
+    },
+  };
+}
+
+/** How often a watched server is asked for its counts. */
+export const POLL_MS = 30_000;
+
+/** The one store the app and the drive badge share. */
+export const unreadStore = createUnreadStore(POLL_MS);
+
+/**
+ * A server's counts for the API client's viewer, and how to change them.
+ * Pass null while there is no server yet.
+ */
+export function useUnread(
+  source: UnreadSource | null,
+  serverId: string | null,
+) {
+  const subscribe = useCallback(
+    (listener: () => void) =>
+      source && serverId
+        ? unreadStore.watch(source, serverId, listener)
+        : () => {},
+    [source, serverId],
+  );
+  const unread = useSyncExternalStore(subscribe, () =>
+    source && serverId ? unreadStore.get(source, serverId) : null,
+  );
+  const markRead = useCallback(
+    (channelId: string, at?: string) => {
+      if (source && serverId) {
+        unreadStore.markRead(source, serverId, channelId, at);
+      }
+    },
+    [source, serverId],
+  );
+  const bump = useCallback(
+    (channelId: string, mention: boolean) => {
+      if (source && serverId) {
+        unreadStore.bump(source, serverId, channelId, mention);
+      }
+    },
+    [source, serverId],
+  );
+  return { unread, markRead, bump };
+}
+
+const CHAT_SERVER = "powerchat/chat-server";
+
+type DriveNode = { id: string; kind?: string; documentType?: string };
+
+/** The drive's chat server: its first chat server document. */
+function serverIdOf(drive: { state?: unknown }): string | null {
+  const nodes = (drive.state as { global?: { nodes?: DriveNode[] } })?.global
+    ?.nodes;
+  return nodes?.find((node) => node.documentType === CHAT_SERVER)?.id ?? null;
+}
+
+/**
+ * The badge Connect shows on a Power Chat drive: the red number counts
+ * mentions of you, @everyone and replies to you; with none, a mark says
+ * there are unread messages.
+ */
+export function useChatDriveBadge(drive: {
+  header?: { id?: string };
+  state?: unknown;
+}): DriveBadge | null {
+  const base = useGraphqlBase();
+  const { me } = useMe();
+  // Here too: people sign out from pages where no chat is open.
+  usePushSignOut();
+  const serverId = serverIdOf(drive);
+  const viewerId = me?.id ?? null;
+  const api = useMemo(
+    () => (viewerId ? new ChatApi(base, viewerId) : null),
+    [base, viewerId],
+  );
+  const { unread } = useUnread(api, serverId);
+  const driveId = drive.header?.id;
+  const counts = !!me?.signedIn && !!driveId && badgeDrive.get() === driveId;
+  const talks = useTalks(counts ? api : null) ?? [];
+  const direct = talks.reduce((sum, t) => sum + (t.muted ? 0 : t.unread), 0);
+  const mentions = unread?.mentions ?? 0;
+  if (!direct && !mentions && !unread?.unread) return null;
+  const said = [
+    mentions > 0 && `${mentions} ${mentions === 1 ? "mention" : "mentions"}`,
+    direct > 0 && `${direct} direct ${direct === 1 ? "message" : "messages"}`,
+  ].filter(Boolean);
+  return {
+    count: mentions + direct,
+    unread: (unread?.unread ?? 0) > 0,
+    label: said.join(", ") || "unread messages",
+  };
+}

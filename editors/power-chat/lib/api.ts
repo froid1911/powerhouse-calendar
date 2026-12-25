@@ -1,0 +1,1309 @@
+/**
+ * The browser side of the power-chat-api subgraph: a typed GraphQL client and
+ * the live event stream, over server-sent events.
+ */
+import {
+  ambientRenownTokenProvider,
+  useDefaultDrivesUrl,
+  useSwitchboardUrl,
+} from "@powerhousedao/reactor-browser";
+import { useMemo } from "react";
+import { loginWatch } from "./session.js";
+
+export type Reaction = { emoji: string; count: number; userIds: string[] };
+export type ReplyPreview = {
+  id: string;
+  authorId: string;
+  authorName: string;
+  authorColor: string | null;
+  content: string;
+  deleted: boolean;
+  attachmentCount: number;
+};
+/** A file sent with a message. */
+export type Attachment = {
+  id: string;
+  ref: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  width: number | null;
+  height: number | null;
+};
+/** What the Switchboard offers: message files, and GIF search. */
+export type ChannelUnread = {
+  channelId: string;
+  unread: number;
+  mentions: number;
+  /** Shows its mentions only. */
+  muted?: boolean;
+};
+export type Unread = {
+  serverId: string;
+  channels: ChannelUnread[];
+  unread: number;
+  mentions: number;
+  /** What they want to be notified of here. */
+  level?: PushLevel;
+};
+
+export type PushLevel = "ALL" | "MENTIONS" | "NOTHING";
+/** What the signed-in person wants to be notified of in a server. */
+export type PushSettings = {
+  /** The key this browser subscribes with. */
+  publicKey: string;
+  level: PushLevel;
+  /** A time, `forever`, or null when not muted. */
+  mutedUntil: string | null;
+  mutedChannels: Array<{ channelId: string; until: string }>;
+};
+
+export type ChatFeatures = {
+  files: boolean;
+  filesPath: string | null;
+  /** Where a closing window says so. */
+  leavePath: string | null;
+  maxFileBytes: number;
+  maxFiles: number;
+  /** Extensions nobody may send here. */
+  blockedFileTypes: string[];
+  /** Whether files are scanned for viruses before anyone downloads them. */
+  virusScan: boolean;
+  gifs: boolean;
+  /** Whether voice channels carry sound. */
+  voice: boolean;
+  /** Whether calls can be recorded and transcribed. */
+  recording: boolean;
+  recordingsPath: string | null;
+  /** Days until a recording's sound is deleted. */
+  recordingDays: number;
+  /** Who turns the sound into text. */
+  transcribedBy: string | null;
+  /** Where profile pictures are; null where Renown has no say. */
+  picturesPath: string | null;
+  /** Who sums up what goes to a knowledge vault; null without a summary. */
+  summarizedBy: string | null;
+  /** Whether it knows who is calling; an open one believes any id. */
+  checksIdentity: boolean;
+};
+/** A direct conversation or a group; its id is its serverId and channelId. */
+export type Talk = {
+  id: string;
+  kind: "DIRECT" | "GROUP";
+  name: string | null;
+  createdBy: string;
+  createdAt: string;
+  lastMessageAt: string | null;
+  participants: Array<{
+    userId: string;
+    userName: string;
+    avatarColor: string | null;
+    online: boolean;
+    /** Blocked by the person looking. */
+    blocked: boolean;
+    /** Which picture they have; see {@link Profile}. */
+    picture: string | null;
+  }>;
+  unread: number;
+  muted: boolean;
+};
+export type Moderation = {
+  bans: Array<{
+    userId: string;
+    userName: string;
+    reason: string | null;
+    bannedBy: string;
+    bannedAt: string;
+  }>;
+  /** Whether people who aren't signed in may use the chat. */
+  guests: boolean;
+  /** False on an open Switchboard, which believes any id. */
+  checksIdentity: boolean;
+};
+export type AccessLevel = "READ" | "WRITE" | "ADMIN";
+/** Who may open the drive, from Switchboard's authorization tables. */
+export type DriveAccess = {
+  protected: boolean;
+  owner: string | null;
+  entries: Array<{
+    userAddress: string;
+    permission: AccessLevel;
+    grantedBy: string;
+    createdAt: string;
+  }>;
+};
+/** A recorded call, or one that is being recorded. */
+export type Recording = {
+  id: string;
+  title: string;
+  state: "RECORDING" | "TRANSCRIBING" | "READY" | "INCOMPLETE";
+  startedBy: string;
+  startedAt: string;
+  endedAt: string | null;
+  /** Why the text is late or lacks something. */
+  problem: string | null;
+  /** Until when its sound is kept; null when it is gone. */
+  audioUntil: string | null;
+  /** Who agreed to be recorded. */
+  people: Array<{ id: string; name: string }>;
+  /** Whether one agreed oneself; null while one hasn't said. */
+  agreed: boolean | null;
+  /** Whether one may stop, delete and retry it. */
+  mine: boolean;
+  /** Null while nothing goes to a knowledge vault. */
+  vault: RecordingVault | null;
+};
+export type RecordingVault = {
+  state:
+    | "NOT_TOLD"
+    | "TOLD"
+    | "HAND"
+    | "COMING"
+    | "LATE"
+    | "SENT"
+    | "EMPTY"
+    | "OFF";
+  driveId: string;
+  driveName: string;
+  /** The document it is there, once it is. */
+  sourceId: string | null;
+};
+/** Where a server's meetings go. */
+export type MeetingVault = {
+  driveId: string | null;
+  driveName: string | null;
+  setBy: string | null;
+  /** Whether who chose it still may. */
+  allowed: boolean;
+  /** Whether their workflow has been at work in the last minutes. */
+  runs: boolean;
+  workflowId: string | null;
+  /** One's own, from an earlier time. */
+  ownWorkflowId: string | null;
+  choices: Array<{ id: string; name: string }>;
+};
+export type Recordings = { canRecord: boolean; items: Recording[] };
+export type MeetingLine = {
+  id: string;
+  speakerId: string;
+  speakerName: string;
+  startMs: number;
+  endMs: number;
+  text: string;
+};
+export type VoicePass = { url: string; token: string; canTalk: boolean };
+export type Gif = {
+  id: string;
+  title: string;
+  url: string;
+  previewUrl: string;
+  width: number;
+  height: number;
+};
+export type ChatMessage = {
+  id: string;
+  serverId: string;
+  channelId: string;
+  bucketId: string;
+  authorId: string;
+  authorName: string;
+  authorColor: string | null;
+  content: string;
+  createdAt: string;
+  editedAt: string | null;
+  deleted: boolean;
+  replyToId: string | null;
+  reply: ReplyPreview | null;
+  reactions: Reaction[];
+  attachments: Attachment[];
+  /** Client only: posted here, not confirmed yet. */
+  pending?: boolean;
+  failed?: boolean;
+  /** Not sent so far, and tried again by itself; see outbox.ts. */
+  waiting?: boolean;
+  /** Why the server refused it. */
+  reason?: string;
+};
+export type MessagePage = {
+  messages: ChatMessage[];
+  hasMore: boolean;
+  hasNewer: boolean;
+  cursor: string | null;
+  totalInChannel: number;
+  /** Newer messages are stored, and the server can't list them yet. */
+  catchingUp?: boolean | null;
+  tookMs: number;
+};
+export type SearchResult = {
+  messages: ChatMessage[];
+  total: number;
+  totalCapped: boolean;
+  tookMs: number;
+};
+export type BucketInfo = {
+  id: string;
+  channelId: string;
+  sequence: number;
+  messageCount: number;
+  capacity: number;
+  sealed: boolean;
+};
+export type ChatStats = {
+  serverId: string;
+  messages: number;
+  buckets: number;
+  sealedBuckets: number;
+  reactions: number;
+  bucketCapacity: number;
+  channels: Array<{ channelId: string; messages: number; buckets: number }>;
+  recentBuckets: BucketInfo[];
+  tookMs: number;
+};
+export type PresenceUser = {
+  userId: string;
+  userName: string;
+  avatarColor: string | null;
+  voiceChannelId: string | null;
+  muted: boolean;
+  /** Since when their hand is up in the voice room. */
+  handSince: string | null;
+  lastSeen: string;
+};
+export type ChatEvent = {
+  kind:
+    | "MESSAGE_CREATED"
+    | "MESSAGE_UPDATED"
+    | "MESSAGE_DELETED"
+    | "TYPING"
+    | "PRESENCE"
+    | "CALL_REACTION"
+    | "RECORDING"
+    | "SERVER_UPDATED"
+    | "CONVERSATION_UPDATED";
+  serverId: string;
+  channelId: string | null;
+  messageId: string | null;
+  message: ChatMessage | null;
+  user: PresenceUser | null;
+  /** What a CALL_REACTION shows. */
+  emoji: string | null;
+  at: string;
+};
+
+const RECORDING =
+  "id title state startedBy startedAt endedAt problem audioUntil people { id name } agreed mine vault { state driveId driveName sourceId }";
+const MEETING_VAULT =
+  "driveId driveName setBy allowed runs workflowId ownWorkflowId choices { id name }";
+const REPLY =
+  "id authorId authorName authorColor content deleted attachmentCount";
+export const MESSAGE = `id serverId channelId bucketId authorId authorName authorColor content createdAt editedAt deleted replyToId reply { ${REPLY} } reactions { emoji count userIds } attachments { id ref fileName mimeType sizeBytes width height }`;
+const PAGE = `messages { ${MESSAGE} } hasMore hasNewer cursor totalInChannel tookMs catchingUp`;
+const PRESENCE =
+  "userId userName avatarColor voiceChannelId muted handSince lastSeen";
+const EVENT = `kind serverId channelId messageId emoji at message { ${MESSAGE} } user { ${PRESENCE} }`;
+
+/** Switchboard's GraphQL endpoint, from Connect's settings. */
+export function useGraphqlBase(): string {
+  const switchboardUrl = useSwitchboardUrl();
+  const drivesUrl = useDefaultDrivesUrl();
+  return useMemo(() => {
+    const override =
+      typeof localStorage !== "undefined"
+        ? localStorage.getItem("power-chat:graphql")
+        : null;
+    if (override) return override.replace(/\/$/, "");
+    for (const candidate of [switchboardUrl, drivesUrl]) {
+      if (!candidate) continue;
+      try {
+        return `${new URL(candidate).origin}/graphql`;
+      } catch {
+        // not a URL, try the next one
+      }
+    }
+    return `${window.location.protocol}//${window.location.hostname}:7463/graphql`;
+  }, [switchboardUrl, drivesUrl]);
+}
+
+/** What Renown says about a signed-in member. */
+export type Profile = {
+  userId: string;
+  /** What they are called here. */
+  name: string;
+  /** Whether that name comes from Renown. */
+  fromRenown: boolean;
+  /** Which picture they have, or null; changes with the picture. */
+  picture: string | null;
+};
+export type OwnProfile = {
+  /** False when Renown has never answered. */
+  known: boolean;
+  /** Their real name there, or null. */
+  name: string | null;
+  hasPicture: boolean;
+};
+
+export class ChatApiError extends Error {
+  constructor(
+    message: string,
+    readonly code?: string,
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * Request headers with the signed-in Renown user's token, as Connect's own
+ * client sends it, so a Switchboard with auth on knows who is chatting.
+ * Logged out, requests go anonymously, which open Switchboards serve.
+ */
+async function headers(
+  extra: Record<string, string> = {},
+): Promise<Record<string, string>> {
+  const token = await ambientRenownTokenProvider().catch(() => undefined);
+  return {
+    "content-type": "application/json",
+    ...(token ? { authorization: `Bearer ${token}` } : {}),
+    ...extra,
+  };
+}
+
+const HEARTBEAT = `mutation($serverId:String!,$userId:String!,$userName:String!,$avatarColor:String,$voiceChannelId:String,$muted:Boolean,$hand:Boolean,$leaving:Boolean,$windowId:String,$active:Boolean,$chimes:String){ powerChatHeartbeat(serverId:$serverId,userId:$userId,userName:$userName,avatarColor:$avatarColor,voiceChannelId:$voiceChannelId,muted:$muted,hand:$hand,leaving:$leaving,windowId:$windowId,active:$active,chimes:$chimes){ ${PRESENCE} } }`;
+const PUSH_SETTINGS =
+  "publicKey level mutedUntil mutedChannels { channelId until }";
+
+export class ChatApi {
+  readonly endpoint: string;
+
+  /**
+   * `viewerId` says who is looking, so private channels they aren't on stay
+   * hidden. A Switchboard with auth on takes it from the token instead.
+   */
+  constructor(
+    readonly graphqlBase: string,
+    readonly viewerId?: string,
+    subgraph = "power-chat-api",
+  ) {
+    this.endpoint = `${graphqlBase}/${subgraph}`;
+  }
+
+  /** The same client, reading as one person. */
+  forViewer(viewerId: string): ChatApi {
+    return new ChatApi(this.graphqlBase, viewerId);
+  }
+
+  async call<T>(
+    query: string,
+    variables: Record<string, unknown> = {},
+  ): Promise<T> {
+    const response = await fetch(this.endpoint, {
+      method: "POST",
+      headers: await headers(),
+      body: JSON.stringify({ query, variables }),
+    });
+    if (response.status === 401) {
+      loginWatch.rejected();
+      throw new ChatApiError(
+        "Your login was rejected. Sign in again.",
+        "SIGNED_OUT",
+      );
+    }
+    const type = response.headers.get("content-type") ?? "";
+    if (!type.includes("json")) {
+      if (response.status === 451) {
+        throw new ChatApiError(
+          "Blocked: this file looks infected.",
+          "FILE_BLOCKED",
+        );
+      }
+      const said = (await response.json().catch(() => null)) as {
+        error?: string;
+      } | null;
+      throw new ChatApiError(
+        response.status === 404
+          ? "This file isn't available."
+          : (said?.error ??
+              `The file couldn't be loaded (${response.status}).`),
+        response.status === 404 ? "FILE_NOT_FOUND" : "FILE_FAILED",
+      );
+    }
+    loginWatch.accepted();
+    const json = (await response.json()) as {
+      data?: T;
+      errors?: Array<{ message: string; extensions?: { code?: string } }>;
+    };
+    if (json.errors?.length) {
+      const first = json.errors[0];
+      const code = first.extensions?.code;
+      // "Forbidden: insufficient permissions to post in this channel" reads
+      // better as "You don't have permission to post in this channel".
+      const message =
+        code === "FORBIDDEN"
+          ? first.message.replace(
+              /^Forbidden: insufficient permissions\s*/i,
+              "You don't have permission ",
+            )
+          : first.message;
+      throw new ChatApiError(message, code);
+    }
+    if (!json.data)
+      throw new ChatApiError(`Switchboard answered ${response.status}.`);
+    return json.data;
+  }
+
+  /** A chat server's current state, read straight from Switchboard. */
+  async serverState(
+    id: string,
+  ): Promise<{ revision: number; global: unknown } | null> {
+    const response = await fetch(`${this.graphqlBase}/r`, {
+      method: "POST",
+      headers: await headers(),
+      body: JSON.stringify({
+        query:
+          "query($id:String!){ document(idOrSlug:$id){ document { revisionsList { scope revision } state } } }",
+        variables: { id },
+      }),
+    });
+    const json = (await response.json()) as {
+      data?: {
+        document?: {
+          document?: {
+            revisionsList: Array<{ scope: string; revision: number }>;
+            state: { global?: unknown };
+          };
+        };
+      };
+    };
+    const doc = json.data?.document?.document;
+    if (!doc?.state.global) return null;
+    const revision =
+      doc.revisionsList.find((r) => r.scope === "global")?.revision ?? 0;
+    return { revision, global: doc.state.global };
+  }
+
+  async messages(args: {
+    serverId: string;
+    channelId: string;
+    before?: string | null;
+    after?: string | null;
+    limit?: number;
+  }): Promise<MessagePage> {
+    const data = await this.call<{ powerChatMessages: MessagePage }>(
+      `query($serverId:String!,$channelId:String!,$before:String,$after:String,$limit:Int,$viewerId:String){ powerChatMessages(serverId:$serverId,channelId:$channelId,before:$before,after:$after,limit:$limit,viewerId:$viewerId){ ${PAGE} } }`,
+      { ...args, viewerId: this.viewerId },
+    );
+    return data.powerChatMessages;
+  }
+
+  async around(serverId: string, messageId: string): Promise<MessagePage> {
+    const data = await this.call<{ powerChatAround: MessagePage }>(
+      `query($serverId:String!,$messageId:String!,$viewerId:String){ powerChatAround(serverId:$serverId,messageId:$messageId,limit:30,viewerId:$viewerId){ ${PAGE} } }`,
+      { serverId, messageId, viewerId: this.viewerId },
+    );
+    return data.powerChatAround;
+  }
+
+  async search(serverId: string, query: string): Promise<SearchResult> {
+    const data = await this.call<{ powerChatSearch: SearchResult }>(
+      `query($serverId:String!,$query:String!,$viewerId:String){ powerChatSearch(serverId:$serverId,query:$query,limit:40,viewerId:$viewerId){ messages { ${MESSAGE} } total totalCapped tookMs } }`,
+      { serverId, query, viewerId: this.viewerId },
+    );
+    return data.powerChatSearch;
+  }
+
+  async stats(serverId: string, channelId?: string): Promise<ChatStats> {
+    const data = await this.call<{ powerChatStats: ChatStats }>(
+      `query($serverId:String!,$channelId:String,$viewerId:String){ powerChatStats(serverId:$serverId,channelId:$channelId,viewerId:$viewerId){ serverId messages buckets sealedBuckets reactions bucketCapacity tookMs channels { channelId messages buckets } recentBuckets { id channelId sequence messageCount capacity sealed } } }`,
+      { serverId, channelId, viewerId: this.viewerId },
+    );
+    return data.powerChatStats;
+  }
+
+  async presence(serverId: string): Promise<PresenceUser[]> {
+    const data = await this.call<{ powerChatPresence: PresenceUser[] }>(
+      `query($serverId:String!,$viewerId:String){ powerChatPresence(serverId:$serverId,viewerId:$viewerId){ ${PRESENCE} } }`,
+      { serverId, viewerId: this.viewerId },
+    );
+    return data.powerChatPresence;
+  }
+
+  /** What waits for the viewer: unread messages and mentions per channel. */
+  async unread(serverId: string): Promise<Unread> {
+    const data = await this.call<{ powerChatUnread: Unread }>(
+      `query($serverId:String!,$viewerId:String){ powerChatUnread(serverId:$serverId,viewerId:$viewerId){ serverId unread mentions level channels { channelId unread mentions muted } } }`,
+      { serverId, viewerId: this.viewerId },
+    );
+    return data.powerChatUnread;
+  }
+
+  async pushSettings(serverId: string): Promise<PushSettings> {
+    const data = await this.call<{ powerChatPushSettings: PushSettings }>(
+      `query($serverId:String!){ powerChatPushSettings(serverId:$serverId){ ${PUSH_SETTINGS} } }`,
+      { serverId },
+    );
+    return data.powerChatPushSettings;
+  }
+
+  async pushLevel(serverId: string, level: PushLevel): Promise<PushSettings> {
+    const data = await this.call<{ powerChatPushLevel: PushSettings }>(
+      `mutation($serverId:String!,$level:String!){ powerChatPushLevel(serverId:$serverId,level:$level){ ${PUSH_SETTINGS} } }`,
+      { serverId, level },
+    );
+    return data.powerChatPushLevel;
+  }
+
+  /** Mutes a server, or one channel: -1 minutes has no end, 0 unmutes. */
+  async mute(
+    serverId: string,
+    channelId: string | null,
+    minutes: number,
+  ): Promise<PushSettings> {
+    const data = await this.call<{ powerChatMute: PushSettings }>(
+      `mutation($serverId:String!,$channelId:String,$minutes:Int!){ powerChatMute(serverId:$serverId,channelId:$channelId,minutes:$minutes){ ${PUSH_SETTINGS} } }`,
+      { serverId, channelId, minutes },
+    );
+    return data.powerChatMute;
+  }
+
+  async pushSubscribe(args: {
+    serverId: string;
+    endpoint: string;
+    p256dh: string;
+    auth: string;
+    drivePath: string;
+    hideText: boolean;
+  }): Promise<boolean> {
+    const data = await this.call<{ powerChatPushSubscribe: boolean }>(
+      `mutation($serverId:String!,$endpoint:String!,$p256dh:String!,$auth:String!,$drivePath:String!,$hideText:Boolean){ powerChatPushSubscribe(serverId:$serverId,endpoint:$endpoint,p256dh:$p256dh,auth:$auth,drivePath:$drivePath,hideText:$hideText) }`,
+      args,
+    );
+    return data.powerChatPushSubscribe;
+  }
+
+  async pushUnsubscribe(endpoint: string, serverId: string): Promise<boolean> {
+    const data = await this.call<{ powerChatPushUnsubscribe: boolean }>(
+      `mutation($endpoint:String!,$serverId:String){ powerChatPushUnsubscribe(endpoint:$endpoint,serverId:$serverId) }`,
+      { endpoint, serverId },
+    );
+    return data.powerChatPushUnsubscribe;
+  }
+
+  /** Marks a channel read up to `at`, the newest message's time. */
+  async markRead(
+    serverId: string,
+    channelId: string,
+    at?: string,
+  ): Promise<boolean> {
+    const data = await this.call<{ powerChatMarkRead: boolean }>(
+      `mutation($serverId:String!,$channelId:String!,$at:String,$viewerId:String){ powerChatMarkRead(serverId:$serverId,channelId:$channelId,at:$at,viewerId:$viewerId) }`,
+      { serverId, channelId, at: at ?? null, viewerId: this.viewerId },
+    );
+    return data.powerChatMarkRead;
+  }
+
+  async post(args: {
+    serverId: string;
+    channelId: string;
+    content: string;
+    authorId: string;
+    authorName: string;
+    authorColor?: string | null;
+    replyToId?: string | null;
+    id: string;
+    attachments?: Attachment[];
+  }): Promise<ChatMessage> {
+    const { attachments, ...rest } = args;
+    const data = await this.call<{ powerChatPost: ChatMessage }>(
+      `mutation($serverId:String!,$channelId:String!,$content:String!,$authorId:String!,$authorName:String!,$authorColor:String,$replyToId:String,$id:String,$attachments:String){ powerChatPost(serverId:$serverId,channelId:$channelId,content:$content,authorId:$authorId,authorName:$authorName,authorColor:$authorColor,replyToId:$replyToId,id:$id,attachments:$attachments){ ${MESSAGE} } }`,
+      {
+        ...rest,
+        attachments: attachments?.length
+          ? JSON.stringify(
+              attachments.map((a) => ({
+                id: a.id,
+                ref: a.ref,
+                fileName: a.fileName,
+                mimeType: a.mimeType,
+                sizeBytes: a.sizeBytes,
+                ...(a.width ? { width: a.width } : {}),
+                ...(a.height ? { height: a.height } : {}),
+              })),
+            )
+          : null,
+      },
+    );
+    return data.powerChatPost;
+  }
+
+  /**
+   * What this Switchboard offers; an older one without the query offers
+   * nothing. Fails when it can't be reached: that says nothing about it.
+   */
+  async features(): Promise<ChatFeatures> {
+    try {
+      const data = await this.call<{ powerChatFeatures: ChatFeatures }>(
+        `{ powerChatFeatures { files filesPath leavePath maxFileBytes maxFiles blockedFileTypes virusScan gifs voice recording recordingsPath recordingDays transcribedBy summarizedBy picturesPath checksIdentity } }`,
+      );
+      return data.powerChatFeatures;
+    } catch (error) {
+      if (error instanceof TypeError) throw error;
+      return {
+        files: false,
+        filesPath: null,
+        leavePath: null,
+        maxFileBytes: 0,
+        maxFiles: 0,
+        blockedFileTypes: [],
+        virusScan: false,
+        gifs: false,
+        voice: false,
+        recording: false,
+        recordingsPath: null,
+        recordingDays: 0,
+        transcribedBy: null,
+        picturesPath: null,
+        summarizedBy: null,
+        checksIdentity: true,
+      };
+    }
+  }
+
+  /** The signed-in people here; `fresh` waits a moment for one's own changes. */
+  async profiles(
+    serverId: string,
+    fresh: boolean,
+  ): Promise<{ people: Profile[]; former: string[] }> {
+    const data = await this.call<{
+      powerChatProfiles: { people: Profile[]; former: string[] };
+    }>(
+      `query($serverId:String!,$viewerId:String,$fresh:Boolean){ powerChatProfiles(serverId:$serverId,viewerId:$viewerId,fresh:$fresh){ people { userId name fromRenown picture } former } }`,
+      { serverId, viewerId: this.viewerId, fresh },
+    );
+    return data.powerChatProfiles;
+  }
+
+  /** The caller at Renown; null where names don't come from there. */
+  async ownProfile(): Promise<OwnProfile | null> {
+    const data = await this.call<{ powerChatOwnProfile: OwnProfile | null }>(
+      `{ powerChatOwnProfile { known name hasPicture } }`,
+    );
+    return data.powerChatOwnProfile;
+  }
+
+  /** Someone's profile picture, through this server and never from elsewhere. */
+  async fetchPicture(
+    picturesPath: string,
+    serverId: string,
+    userId: string,
+  ): Promise<Blob> {
+    const url = new URL(
+      `${picturesPath}/${encodeURIComponent(serverId)}/${encodeURIComponent(userId)}`,
+      new URL(this.graphqlBase).origin,
+    );
+    if (this.viewerId) url.searchParams.set("viewer", this.viewerId);
+    const auth = await headers();
+    delete auth["content-type"];
+    // Not from the browser's cache: a changed picture has the same address.
+    const response = await fetch(url, { headers: auth, cache: "no-cache" });
+    if (!response.ok) {
+      throw new ChatApiError(`No picture (${response.status}).`);
+    }
+    return response.blob();
+  }
+
+  async gifs(serverId: string, query: string): Promise<Gif[]> {
+    const data = await this.call<{
+      powerChatGifs: { enabled: boolean; gifs: Gif[] };
+    }>(
+      `query($serverId:String!,$query:String,$viewerId:String){ powerChatGifs(serverId:$serverId,query:$query,viewerId:$viewerId,limit:24){ enabled gifs { id title url previewUrl width height } } }`,
+      { serverId, query, viewerId: this.viewerId },
+    );
+    return data.powerChatGifs.gifs;
+  }
+
+  /** The URL a message's file is served from. */
+  fileUrl(filesPath: string, messageId: string, fileId: string): string {
+    const url = new URL(
+      `${filesPath}/${encodeURIComponent(messageId)}/${encodeURIComponent(fileId)}`,
+      new URL(this.graphqlBase).origin,
+    );
+    if (this.viewerId) url.searchParams.set("viewer", this.viewerId);
+    return url.toString();
+  }
+
+  /**
+   * A message's file, fetched with the signed-in user's token. A file whose
+   * upload is still finishing is tried again a few times.
+   */
+  async fetchFile(
+    filesPath: string,
+    messageId: string,
+    fileId: string,
+    signal?: AbortSignal,
+  ): Promise<Blob> {
+    const url = this.fileUrl(filesPath, messageId, fileId);
+    for (let attempt = 0; ; attempt++) {
+      const auth = await headers();
+      delete auth["content-type"];
+      const response = await fetch(url, { headers: auth, signal });
+      if (response.ok) return response.blob();
+      if (response.status === 409 && attempt < 6) {
+        await new Promise((resolve) =>
+          setTimeout(resolve, 1500 * (attempt + 1)),
+        );
+        continue;
+      }
+      throw new ChatApiError(
+        response.status === 404
+          ? "This file isn't available."
+          : `The file couldn't be loaded (${response.status}).`,
+        response.status === 404 ? "FILE_NOT_FOUND" : "FILE_FAILED",
+      );
+    }
+  }
+
+  async edit(
+    serverId: string,
+    messageId: string,
+    content: string,
+    actorId: string,
+  ) {
+    const data = await this.call<{ powerChatEdit: ChatMessage }>(
+      `mutation($serverId:String!,$messageId:String!,$content:String!,$actorId:String!){ powerChatEdit(serverId:$serverId,messageId:$messageId,content:$content,actorId:$actorId){ ${MESSAGE} } }`,
+      { serverId, messageId, content, actorId },
+    );
+    return data.powerChatEdit;
+  }
+
+  async remove(serverId: string, messageId: string, actorId: string) {
+    const data = await this.call<{ powerChatDelete: ChatMessage }>(
+      `mutation($serverId:String!,$messageId:String!,$actorId:String!){ powerChatDelete(serverId:$serverId,messageId:$messageId,actorId:$actorId){ ${MESSAGE} } }`,
+      { serverId, messageId, actorId },
+    );
+    return data.powerChatDelete;
+  }
+
+  async react(
+    serverId: string,
+    messageId: string,
+    emoji: string,
+    userId: string,
+    add: boolean,
+  ) {
+    const data = await this.call<{ powerChatReact: ChatMessage }>(
+      `mutation($serverId:String!,$messageId:String!,$emoji:String!,$userId:String!,$add:Boolean!){ powerChatReact(serverId:$serverId,messageId:$messageId,emoji:$emoji,userId:$userId,add:$add){ ${MESSAGE} } }`,
+      { serverId, messageId, emoji, userId, add },
+    );
+    return data.powerChatReact;
+  }
+
+  async typing(
+    serverId: string,
+    channelId: string,
+    userId: string,
+    userName: string,
+  ) {
+    await this.call(
+      `mutation($serverId:String!,$channelId:String!,$userId:String!,$userName:String!){ powerChatTyping(serverId:$serverId,channelId:$channelId,userId:$userId,userName:$userName) }`,
+      { serverId, channelId, userId, userName },
+    );
+  }
+
+  /**
+   * Tells the server this window is closing, so that notifications start at
+   * once. A closing page can only send a beacon: no token, but the window's
+   * random id is enough to end its own activity, and good for nothing else.
+   */
+  leave(leavePath: string, windowId: string): void {
+    const { origin } = new URL(this.graphqlBase);
+    navigator.sendBeacon(
+      `${origin}${leavePath}/${encodeURIComponent(windowId)}`,
+    );
+  }
+
+  async heartbeat(args: {
+    serverId: string;
+    userId: string;
+    userName: string;
+    avatarColor?: string | null;
+    voiceChannelId?: string | null;
+    muted?: boolean;
+    hand?: boolean;
+    leaving?: boolean;
+    windowId?: string;
+    /** Whether this window is in use now. */
+    active?: boolean;
+    /** This browser's push endpoint, while the window plays its own sound. */
+    chimes?: string | null;
+  }): Promise<PresenceUser[]> {
+    const data = await this.call<{ powerChatHeartbeat: PresenceUser[] }>(
+      HEARTBEAT,
+      args,
+    );
+    return data.powerChatHeartbeat;
+  }
+
+  // ── direct conversations and groups ─────────────────────────────────────
+
+  async talks(): Promise<Talk[]> {
+    const data = await this.call<{ powerChatConversations: Talk[] }>(
+      `query($viewerId:String!){ powerChatConversations(viewerId:$viewerId){ id kind name createdBy createdAt lastMessageAt unread muted participants { userId userName avatarColor online blocked picture } } }`,
+      { viewerId: this.viewerId },
+    );
+    return data.powerChatConversations;
+  }
+
+  /** Whether the list above lacks something the server has stored. */
+  async talksCatchingUp(): Promise<boolean> {
+    const data = await this.call<{ powerChatConversationsCatchingUp: boolean }>(
+      `query($viewerId:String!){ powerChatConversationsCatchingUp(viewerId:$viewerId) }`,
+      { viewerId: this.viewerId },
+    );
+    return data.powerChatConversationsCatchingUp;
+  }
+
+  /** Starts a conversation with members of a server; its id. */
+  async startTalk(
+    serverId: string,
+    userIds: string[],
+    name: string | null,
+  ): Promise<string> {
+    const data = await this.call<{ powerChatStartConversation: string }>(
+      `mutation($serverId:String!,$actorId:String!,$userIds:[String!]!,$name:String){ powerChatStartConversation(serverId:$serverId,actorId:$actorId,userIds:$userIds,name:$name) }`,
+      { serverId, actorId: this.viewerId, userIds, name },
+    );
+    return data.powerChatStartConversation;
+  }
+
+  async addToTalk(
+    conversationId: string,
+    serverId: string,
+    userIds: string[],
+  ): Promise<void> {
+    await this.call(
+      `mutation($conversationId:String!,$actorId:String!,$serverId:String!,$userIds:[String!]!){ powerChatAddToConversation(conversationId:$conversationId,actorId:$actorId,serverId:$serverId,userIds:$userIds) }`,
+      { conversationId, actorId: this.viewerId, serverId, userIds },
+    );
+  }
+
+  /** Removes someone from a group, or leaves it. */
+  async removeFromTalk(conversationId: string, userId: string): Promise<void> {
+    await this.call(
+      `mutation($conversationId:String!,$actorId:String!,$userId:String!){ powerChatRemoveFromConversation(conversationId:$conversationId,actorId:$actorId,userId:$userId) }`,
+      { conversationId, actorId: this.viewerId, userId },
+    );
+  }
+
+  async renameTalk(conversationId: string, name: string): Promise<void> {
+    await this.call(
+      `mutation($conversationId:String!,$actorId:String!,$name:String){ powerChatRenameConversation(conversationId:$conversationId,actorId:$actorId,name:$name) }`,
+      { conversationId, actorId: this.viewerId, name },
+    );
+  }
+
+  async closeTalk(conversationId: string): Promise<void> {
+    await this.call(
+      `mutation($conversationId:String!,$actorId:String!){ powerChatCloseConversation(conversationId:$conversationId,actorId:$actorId) }`,
+      { conversationId, actorId: this.viewerId },
+    );
+  }
+
+  async block(userId: string, blocked: boolean): Promise<void> {
+    await this.call(
+      `mutation($actorId:String!,$userId:String!,$blocked:Boolean!){ powerChatBlock(actorId:$actorId,userId:$userId,blocked:$blocked) }`,
+      { actorId: this.viewerId, userId, blocked },
+    );
+  }
+
+  // ── keeping people out ──────────────────────────────────────────────────
+
+  async moderation(serverId: string, actorId: string): Promise<Moderation> {
+    const data = await this.call<{ powerChatModeration: Moderation }>(
+      `query($serverId:String!,$actorId:String!){ powerChatModeration(serverId:$serverId,actorId:$actorId){ guests checksIdentity bans { userId userName reason bannedBy bannedAt } } }`,
+      { serverId, actorId },
+    );
+    return data.powerChatModeration;
+  }
+
+  async ban(
+    serverId: string,
+    actorId: string,
+    userId: string,
+    reason: string,
+  ): Promise<void> {
+    await this.call(
+      `mutation($serverId:String!,$actorId:String!,$userId:String!,$reason:String){ powerChatBan(serverId:$serverId,actorId:$actorId,userId:$userId,reason:$reason) }`,
+      { serverId, actorId, userId, reason },
+    );
+  }
+
+  async unban(
+    serverId: string,
+    actorId: string,
+    userId: string,
+  ): Promise<void> {
+    await this.call(
+      `mutation($serverId:String!,$actorId:String!,$userId:String!){ powerChatUnban(serverId:$serverId,actorId:$actorId,userId:$userId) }`,
+      { serverId, actorId, userId },
+    );
+  }
+
+  async allowGuests(
+    serverId: string,
+    actorId: string,
+    allowed: boolean,
+  ): Promise<void> {
+    await this.call(
+      `mutation($serverId:String!,$actorId:String!,$allowed:Boolean!){ powerChatAllowGuests(serverId:$serverId,actorId:$actorId,allowed:$allowed) }`,
+      { serverId, actorId, allowed },
+    );
+  }
+
+  // ── access to the drive ─────────────────────────────────────────────────
+  // Asked of Switchboard itself, which checks the signed-in caller by its own
+  // rules. Power Chat has no say in it.
+
+  private get accessApi(): ChatApi {
+    return new ChatApi(this.graphqlBase, this.viewerId, "auth");
+  }
+
+  async driveAccess(driveId: string): Promise<DriveAccess> {
+    const data = await this.accessApi.call<{
+      documentProtection: { protected: boolean; ownerAddress: string | null };
+      documentAccess: { permissions: DriveAccess["entries"] };
+    }>(
+      `query($id:String!){ documentProtection(documentIdOrSlug:$id){ protected ownerAddress } documentAccess(documentIdOrSlug:$id){ permissions { userAddress permission grantedBy createdAt } } }`,
+      { id: driveId },
+    );
+    return {
+      protected: data.documentProtection.protected,
+      owner: data.documentProtection.ownerAddress,
+      entries: data.documentAccess.permissions,
+    };
+  }
+
+  async grantDrive(
+    driveId: string,
+    address: string,
+    level: AccessLevel,
+  ): Promise<void> {
+    await this.accessApi.call(
+      `mutation($id:String!,$address:String!,$level:DocumentPermissionLevel!){ grantDocumentPermission(documentIdOrSlug:$id,userAddress:$address,permission:$level){ userAddress } }`,
+      { id: driveId, address, level },
+    );
+  }
+
+  async revokeDrive(driveId: string, address: string): Promise<void> {
+    await this.accessApi.call(
+      `mutation($id:String!,$address:String!){ revokeDocumentPermission(documentIdOrSlug:$id,userAddress:$address) }`,
+      { id: driveId, address },
+    );
+  }
+
+  /** Shows an emoji to everyone in the voice room one is in. */
+  async callReact(
+    serverId: string,
+    channelId: string,
+    userId: string,
+    emoji: string,
+  ): Promise<boolean> {
+    const data = await this.call<{ powerChatCallReact: boolean }>(
+      `mutation($serverId:String!,$channelId:String!,$userId:String!,$emoji:String!){ powerChatCallReact(serverId:$serverId,channelId:$channelId,userId:$userId,emoji:$emoji) }`,
+      { serverId, channelId, userId, emoji },
+    );
+    return data.powerChatCallReact;
+  }
+
+  async recordings(serverId: string, channelId: string, userId: string) {
+    const data = await this.call<{ powerChatRecordings: Recordings }>(
+      `query($serverId:String!,$channelId:String!,$userId:String!){ powerChatRecordings(serverId:$serverId,channelId:$channelId,userId:$userId){ canRecord items { ${RECORDING} } } }`,
+      { serverId, channelId, userId },
+    );
+    return data.powerChatRecordings;
+  }
+
+  async meeting(serverId: string, recordingId: string, userId: string) {
+    const data = await this.call<{ powerChatMeeting: MeetingLine[] }>(
+      `query($serverId:String!,$recordingId:String!,$userId:String!){ powerChatMeeting(serverId:$serverId,recordingId:$recordingId,userId:$userId){ id speakerId speakerName startMs endMs text } }`,
+      { serverId, recordingId, userId },
+    );
+    return data.powerChatMeeting;
+  }
+
+  async startRecording(
+    serverId: string,
+    channelId: string,
+    userId: string,
+    windowId: string,
+  ) {
+    const data = await this.call<{ powerChatStartRecording: Recording }>(
+      `mutation($serverId:String!,$channelId:String!,$userId:String!,$windowId:String!){ powerChatStartRecording(serverId:$serverId,channelId:$channelId,userId:$userId,windowId:$windowId){ ${RECORDING} } }`,
+      { serverId, channelId, userId, windowId },
+    );
+    return data.powerChatStartRecording;
+  }
+
+  /**
+   * Whether one lets oneself be recorded. A no counts after the meeting too;
+   * false when one agrees to a recording that has ended.
+   */
+  async agreeToRecording(
+    serverId: string,
+    recordingId: string,
+    userId: string,
+    windowId: string,
+    agreed: boolean,
+  ): Promise<boolean> {
+    const data = await this.call<{ powerChatAgreeToRecording: boolean }>(
+      `mutation($serverId:String!,$recordingId:String!,$userId:String!,$windowId:String!,$agreed:Boolean!){ powerChatAgreeToRecording(serverId:$serverId,recordingId:$recordingId,userId:$userId,windowId:$windowId,agreed:$agreed) }`,
+      { serverId, recordingId, userId, windowId, agreed },
+    );
+    return data.powerChatAgreeToRecording;
+  }
+
+  /** Ends a recording, deletes it, or tries to get its missing text again. */
+  async changeRecording(
+    what: "Stop" | "Delete" | "Retry",
+    serverId: string,
+    recordingId: string,
+    userId: string,
+  ): Promise<void> {
+    await this.call(
+      `mutation($serverId:String!,$recordingId:String!,$userId:String!){ powerChat${what}Recording(serverId:$serverId,recordingId:$recordingId,userId:$userId) }`,
+      { serverId, recordingId, userId },
+    );
+  }
+
+  /** Has a meeting brought to the knowledge vault its people were told of. */
+  async sendMeeting(
+    serverId: string,
+    recordingId: string,
+    userId: string,
+  ): Promise<void> {
+    await this.call(
+      `mutation($serverId:String!,$recordingId:String!,$userId:String!){ powerChatSendMeeting(serverId:$serverId,recordingId:$recordingId,userId:$userId) }`,
+      { serverId, recordingId, userId },
+    );
+  }
+
+  async meetingVault(serverId: string, userId: string): Promise<MeetingVault> {
+    const data = await this.call<{ powerChatMeetingVault: MeetingVault }>(
+      `query($serverId:String!,$userId:String!){ powerChatMeetingVault(serverId:$serverId,userId:$userId){ ${MEETING_VAULT} } }`,
+      { serverId, userId },
+    );
+    return data.powerChatMeetingVault;
+  }
+
+  /** Chooses the vault, with the workflow that fills it, or none. */
+  async setMeetingVault(
+    serverId: string,
+    userId: string,
+    to: { driveId: string; workflowId: string } | null,
+  ): Promise<MeetingVault> {
+    const data = await this.call<{ powerChatSetMeetingVault: MeetingVault }>(
+      `mutation($serverId:String!,$userId:String!,$driveId:String,$workflowId:String){ powerChatSetMeetingVault(serverId:$serverId,userId:$userId,driveId:$driveId,workflowId:$workflowId){ ${MEETING_VAULT} } }`,
+      { serverId, userId, ...to },
+    );
+    return data.powerChatSetMeetingVault;
+  }
+
+  /** The sound of one line of a meeting. */
+  async fetchLine(
+    recordingsPath: string,
+    recordingId: string,
+    lineId: string,
+  ): Promise<Blob> {
+    const auth = await headers();
+    delete auth["content-type"];
+    const response = await fetch(
+      // Built the same way: a path, two ids, and who is looking.
+      this.fileUrl(recordingsPath, recordingId, lineId),
+      { headers: auth },
+    );
+    if (response.ok) return response.blob();
+    throw new ChatApiError(
+      "This part of the recording isn't available.",
+      "RECORDING_NOT_FOUND",
+    );
+  }
+
+  /** Asks to be let into a voice channel. */
+  async joinVoice(
+    serverId: string,
+    channelId: string,
+    user: { id: string; name: string },
+    windowId: string,
+    /** Coming back by itself, not because someone pressed Join. */
+    rejoin: boolean,
+  ): Promise<VoicePass> {
+    const data = await this.call<{ powerChatJoinVoice: VoicePass }>(
+      `mutation($serverId:String!,$channelId:String!,$userId:String!,$userName:String!,$windowId:String!,$rejoin:Boolean){ powerChatJoinVoice(serverId:$serverId,channelId:$channelId,userId:$userId,userName:$userName,windowId:$windowId,rejoin:$rejoin){ url token canTalk } }`,
+      {
+        serverId,
+        channelId,
+        userId: user.id,
+        userName: user.name,
+        windowId,
+        rejoin,
+      },
+    );
+    return data.powerChatJoinVoice;
+  }
+
+  /** The drive's chat server: every drive is one server, created on first use. */
+  async ensureServer(
+    driveId: string,
+    owner: { id: string; name: string; color: string },
+  ) {
+    const data = await this.call<{ powerChatEnsureServer: string }>(
+      `mutation($driveId:String!,$ownerId:String!,$ownerName:String!,$ownerColor:String){ powerChatEnsureServer(driveId:$driveId,ownerId:$ownerId,ownerName:$ownerName,ownerColor:$ownerColor) }`,
+      {
+        driveId,
+        ownerId: owner.id,
+        ownerName: owner.name,
+        ownerColor: owner.color,
+      },
+    );
+    return data.powerChatEnsureServer;
+  }
+
+  async join(
+    serverId: string,
+    user: { id: string; name: string; color: string },
+    /** Whether to change the profile of someone who is a member already. */
+    update = false,
+  ) {
+    await this.call(
+      `mutation($serverId:String!,$userId:String!,$userName:String!,$avatarColor:String,$update:Boolean){ powerChatJoin(serverId:$serverId,userId:$userId,userName:$userName,avatarColor:$avatarColor,update:$update) }`,
+      {
+        serverId,
+        userId: user.id,
+        userName: user.name,
+        avatarColor: user.color,
+        update,
+      },
+    );
+  }
+
+  async manage(
+    serverId: string,
+    actorId: string,
+    actions: Array<{ type: string; input: Record<string, unknown> }>,
+  ) {
+    await this.call(
+      `mutation($serverId:String!,$actorId:String!,$actions:String!){ powerChatManage(serverId:$serverId,actorId:$actorId,actions:$actions) }`,
+      { serverId, actorId, actions: JSON.stringify(actions) },
+    );
+  }
+
+  async seed(serverId: string, count: number, actorId: string) {
+    const data = await this.call<{
+      powerChatSeed: { written: number; buckets: number; tookMs: number };
+    }>(
+      `mutation($serverId:String!,$count:Int!,$actorId:String!){ powerChatSeed(serverId:$serverId,count:$count,actorId:$actorId){ written buckets tookMs } }`,
+      { serverId, count, actorId },
+    );
+    return data.powerChatSeed;
+  }
+
+  /**
+   * Streams a server's live events. Reconnects after a drop. Returns a
+   * function that stops the stream.
+   */
+  events(
+    serverId: string,
+    onEvent: (event: ChatEvent) => void,
+    onStatus?: (connected: boolean) => void,
+  ): () => void {
+    return this.stream(
+      "powerChatEvents",
+      `subscription($serverId:String!,$viewerId:String){ powerChatEvents(serverId:$serverId,viewerId:$viewerId){ ${EVENT} } }`,
+      { serverId, viewerId: this.viewerId },
+      onEvent,
+      onStatus,
+    );
+  }
+
+  /** Streams what happens in all of the viewer's conversations. */
+  myEvents(
+    onEvent: (event: ChatEvent) => void,
+    onStatus?: (connected: boolean) => void,
+  ): () => void {
+    return this.stream(
+      "powerChatMyEvents",
+      `subscription($viewerId:String!){ powerChatMyEvents(viewerId:$viewerId){ ${EVENT} } }`,
+      { viewerId: this.viewerId },
+      onEvent,
+      onStatus,
+    );
+  }
+
+  private stream(
+    field: "powerChatEvents" | "powerChatMyEvents",
+    query: string,
+    variables: Record<string, unknown>,
+    onEvent: (event: ChatEvent) => void,
+    onStatus?: (connected: boolean) => void,
+  ): () => void {
+    let stopped = false;
+    let controller: AbortController | undefined;
+
+    const connect = async () => {
+      while (!stopped) {
+        controller = new AbortController();
+        try {
+          const response = await fetch(`${this.endpoint}/stream`, {
+            method: "POST",
+            headers: await headers({ accept: "text/event-stream" }),
+            body: JSON.stringify({
+              query,
+              variables,
+            }),
+            signal: controller.signal,
+          });
+          if (!response.ok || !response.body)
+            throw new Error(String(response.status));
+          onStatus?.(true);
+          const reader = response.body
+            .pipeThrough(new TextDecoderStream())
+            .getReader();
+          let buffer = "";
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += value;
+            let boundary = buffer.indexOf("\n\n");
+            while (boundary !== -1) {
+              const block = buffer.slice(0, boundary);
+              buffer = buffer.slice(boundary + 2);
+              boundary = buffer.indexOf("\n\n");
+              const data = block
+                .split("\n")
+                .filter((line) => line.startsWith("data:"))
+                .map((line) => line.slice(5).trimStart())
+                .join("\n");
+              if (!data) continue;
+              try {
+                const parsed = JSON.parse(data) as {
+                  data?: Partial<Record<typeof field, ChatEvent>>;
+                };
+                const event = parsed.data?.[field];
+                if (event) onEvent(event);
+              } catch {
+                // a keep-alive or a partial frame
+              }
+            }
+          }
+        } catch {
+          // dropped: wait and reconnect
+        }
+        onStatus?.(false);
+        if (!stopped) await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
+    };
+    void connect();
+    return () => {
+      stopped = true;
+      controller?.abort();
+    };
+  }
+}
