@@ -1,0 +1,524 @@
+import { usePHNavigation } from "@powerhousedao/reactor-browser";
+import { useEffect, useMemo, useState } from "react";
+import type { CalendarEvent, EventInput } from "../lib/api.js";
+import {
+  callLink,
+  downloadIcs,
+  mailtoLink,
+  outsideGuests,
+} from "../lib/invite.js";
+import {
+  addMinutes,
+  dateKey,
+  nextEventId,
+  shiftDate,
+  startOfDay,
+  viewTitle,
+  weekDays,
+  type Entry,
+  type ScheduleView,
+} from "../lib/schedule.js";
+import { messageOf, useCalendar } from "../lib/use-calendar.js";
+import { useReminders } from "../lib/use-reminders.js";
+import { can } from "../../../lib/schedule.js";
+import { Agenda } from "./Agenda.js";
+import { EventCard } from "./EventCard.js";
+import { EventDialog, type Draft } from "./EventDialog.js";
+import { JoinPanel } from "./JoinPanel.js";
+import { Meeting, useCall } from "./meeting/Meeting.js";
+import { MonthGrid } from "./MonthGrid.js";
+import { SettingsDialog } from "./SettingsDialog.js";
+import { CallPill, Sidebar } from "./Sidebar.js";
+import { TimeGrid } from "./TimeGrid.js";
+import { Button, Dialog, IconButton, Select, Spinner } from "./ui.js";
+
+const VIEW_KEY = "calendar:view";
+const VIEWS: Array<{ value: ScheduleView; label: string }> = [
+  { value: "day", label: "Day" },
+  { value: "week", label: "Week" },
+  { value: "month", label: "Month" },
+  { value: "agenda", label: "Agenda" },
+];
+
+function initialView(): ScheduleView {
+  let stored: string | null = null;
+  try {
+    stored = localStorage.getItem(VIEW_KEY);
+  } catch {
+    // Storage is blocked; the default view is fine.
+  }
+  return (
+    VIEWS.find((view) => view.value === stored)?.value ??
+    (window.innerWidth < 768 ? "agenda" : "week")
+  );
+}
+
+const meetingInUrl = () => new URLSearchParams(location.search).get("meet");
+
+export function CalendarApp() {
+  const calendar = useCalendar();
+  const {
+    snapshot,
+    status,
+    me,
+    identity,
+    features,
+    run,
+    notify,
+    meetingLink,
+    api,
+  } = calendar;
+  const navigation = usePHNavigation();
+  const call = useCall();
+  const [view, setView] = useState(initialView);
+  const [date, setDate] = useState(() => startOfDay(new Date()));
+  const [open, setOpen] = useState<{ entry: Entry; anchor: DOMRect } | null>(
+    null,
+  );
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [invited, setInvited] = useState<CalendarEvent | null>(null);
+  const [settings, setSettings] = useState(false);
+  const [sidebar, setSidebar] = useState(() => window.innerWidth >= 1024);
+  const [looking, setLooking] = useState(() => Boolean(meetingInUrl()));
+  const [startingCall, setStartingCall] = useState(false);
+  const [meeting, setMeeting] = useState<string | null>(meetingInUrl);
+  const days = useMemo(
+    () => (view === "day" ? [date] : weekDays(date)),
+    [view, date],
+  );
+  const canCreate = me ? can(me.role, "createEvent", true) : false;
+  useReminders(snapshot, identity.id, (text) => notify(text, "info"));
+
+  // The address names the open meeting, so a reload or a copied address leads back to it.
+  useEffect(() => {
+    if (meetingInUrl() === meeting) return;
+    navigation.setSearch(
+      (before) => ({ ...before, meet: meeting ?? undefined }),
+      { replace: true },
+    );
+  }, [meeting, navigation]);
+
+  const canEdit = (entry: Entry) =>
+    me
+      ? can(me.role, "editAnyEvent", false) ||
+        can(me.role, "editOwnEvent", entry.event.createdBy === me.id)
+      : false;
+
+  function chooseView(next: ScheduleView) {
+    setView(next);
+    try {
+      localStorage.setItem(VIEW_KEY, next);
+    } catch {
+      // Storage is blocked; the view lasts until the page closes.
+    }
+  }
+
+  function showDay(day: Date) {
+    setDate(startOfDay(day));
+    chooseView("day");
+  }
+
+  function create(start: Date, end: Date, allDay: boolean, guestId?: string) {
+    if (!snapshot || !me || open) return;
+    const guests = snapshot.members.filter(
+      (member) => member.id === me.id || member.id === guestId,
+    );
+    setDraft({
+      start,
+      end,
+      allDay,
+      guests: guests.sort((a) => (a.id === me.id ? -1 : 1)),
+    });
+  }
+
+  /** A new event at the next half hour, or in the morning of another day. */
+  function createSoon(guestId?: string) {
+    const now = new Date();
+    const start =
+      dateKey(date) === dateKey(now)
+        ? new Date(Math.ceil(now.getTime() / 1_800_000) * 1_800_000)
+        : addMinutes(date, 9 * 60);
+    create(
+      start,
+      addMinutes(start, snapshot?.defaultDurationMinutes ?? 30),
+      false,
+      guestId,
+    );
+  }
+
+  function edit(entry: Entry) {
+    const { event } = entry;
+    // Repeats share one event, so the form shows its first date.
+    const utc = (iso: string) => new Date(`${iso.slice(0, 10)}T00:00`);
+    setOpen(null);
+    setDraft({
+      event,
+      start: event.allDay ? utc(event.startAt) : new Date(event.startAt),
+      end: event.allDay ? utc(event.endAt) : new Date(event.endAt),
+      allDay: event.allDay,
+      guests: event.attendees,
+    });
+  }
+
+  async function save(input: EventInput): Promise<boolean> {
+    const existing = draft?.event;
+    const id = existing?.id ?? nextEventId();
+    let saved: CalendarEvent | undefined;
+    const ok = await run(async (from) => {
+      const next = await (existing
+        ? from.updateEvent(id, input)
+        : from.createEvent(id, input));
+      saved = next.events.find((event) => event.id === id);
+      return next;
+    });
+    if (!ok) return false;
+    const before = new Set(existing?.attendees.map((attendee) => attendee.id));
+    if (saved && outsideGuests(saved).some((guest) => !before.has(guest.id)))
+      setInvited(saved);
+    else notify(existing ? "Changes saved" : "Event created");
+    return true;
+  }
+
+  function move(entry: Entry, start: Date, end: Date) {
+    const { event } = entry;
+    // Moving one repeat moves them all by the same amount.
+    const shift = start.getTime() - entry.start.getTime();
+    const startAt = new Date(Date.parse(event.startAt) + shift);
+    const endAt = new Date(startAt.getTime() + end.getTime() - start.getTime());
+    void run((from) =>
+      from.updateEvent(event.id, {
+        startAt: startAt.toISOString(),
+        endAt: endAt.toISOString(),
+      }),
+    ).then(
+      (ok) =>
+        ok && notify(event.recurrence ? "All repeats moved" : "Event moved"),
+    );
+  }
+
+  function join(event: CalendarEvent) {
+    setOpen(null);
+    if (event.conference === "LINK" && event.conferenceUrl) {
+      window.open(event.conferenceUrl, "_blank", "noopener,noreferrer");
+    } else if (event.roomId) setMeeting(event.roomId);
+    else
+      notify(
+        "This event's room isn't ready yet. Try again in a moment.",
+        "error",
+      );
+  }
+
+  async function meetNow() {
+    if (!api) return;
+    setStartingCall(true);
+    try {
+      setMeeting((await api.startInstantRoom()).id);
+    } catch (cause) {
+      notify(messageOf(cause), "error");
+    }
+    setStartingCall(false);
+  }
+
+  const copy = (text: string) =>
+    navigator.clipboard.writeText(text).then(
+      () => notify("Link copied"),
+      () => notify("The link couldn't be copied", "error"),
+    );
+
+  if (meeting) {
+    return (
+      <div className="cal-app cal-stage fixed inset-0 z-100">
+        <Meeting
+          key={meeting}
+          calendar={calendar}
+          roomId={meeting}
+          onClose={() => setMeeting(null)}
+          onMinimize={() => setMeeting(null)}
+        />
+      </div>
+    );
+  }
+
+  if (status === "error" || !snapshot) {
+    return (
+      <div className="cal-app grid h-full min-h-96 place-items-center bg-(--cal-canvas) p-6">
+        {status === "loading" && (
+          <Spinner label={`Opening ${calendar.driveName}…`} />
+        )}
+        {status === "empty" && (
+          <div className="w-full max-w-md rounded-3xl bg-(--cal-surface) p-8">
+            <h1 className="mb-2 text-2xl font-medium">Set up your calendar</h1>
+            <JoinPanel calendar={calendar} />
+          </div>
+        )}
+        {status === "error" && (
+          <div className="max-w-md text-center">
+            <h1 className="text-xl font-medium">
+              The calendar can't be opened
+            </h1>
+            <p role="alert" className="mt-2 text-(--cal-dim)">
+              {calendar.error} The calendar needs a Switchboard that has this
+              package installed.
+            </p>
+            <Button
+              variant="primary"
+              className="mt-6"
+              onClick={calendar.reload}
+            >
+              Try again
+            </Button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const liveCall = call.roomId && call.status !== "idle" ? call : null;
+  const openEvent =
+    open && snapshot.events.find((event) => event.id === open.entry.event.id);
+
+  return (
+    <div className="cal-app relative flex h-full min-h-[36rem] flex-col overflow-hidden bg-(--cal-canvas)">
+      <header className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-2 px-4 py-3">
+        <IconButton
+          icon="menu"
+          label={sidebar ? "Hide the sidebar" : "Show the sidebar"}
+          aria-expanded={sidebar}
+          onClick={() => setSidebar(!sidebar)}
+        />
+        <h1 className="mr-4 max-w-64 truncate text-xl font-medium max-md:hidden">
+          {snapshot.name}
+        </h1>
+        <Button onClick={() => setDate(startOfDay(new Date()))}>Today</Button>
+        <div className="flex">
+          <IconButton
+            icon="left"
+            label="Earlier"
+            onClick={() => setDate(shiftDate(date, view, -1))}
+          />
+          <IconButton
+            icon="right"
+            label="Later"
+            onClick={() => setDate(shiftDate(date, view, 1))}
+          />
+        </div>
+        <h2 aria-live="polite" className="text-xl max-sm:text-base">
+          {viewTitle(date, view)}
+        </h2>
+        <div className="ml-auto flex min-w-0 items-center gap-2">
+          {liveCall && (
+            <CallPill
+              title={liveCall.title}
+              onReturn={() => setMeeting(liveCall.roomId)}
+            />
+          )}
+          <Select
+            aria-label="View"
+            className="!w-32 !rounded-full"
+            value={view}
+            onChange={(change) =>
+              chooseView(change.target.value as ScheduleView)
+            }
+          >
+            {VIEWS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </Select>
+          <IconButton
+            icon="settings"
+            label="Settings"
+            onClick={() => setSettings(true)}
+          />
+        </div>
+      </header>
+
+      {!me && looking && (
+        <div className="mx-4 mb-3 flex flex-wrap items-center gap-3 rounded-2xl bg-(--cal-soft) px-5 py-3 text-sm text-(--cal-on-soft)">
+          <span className="mr-auto">
+            You're looking at this calendar. Join it to plan events and answer
+            invitations.
+          </span>
+          <Button
+            variant="primary"
+            className="h-9"
+            onClick={() => setLooking(false)}
+          >
+            Join calendar
+          </Button>
+        </div>
+      )}
+
+      <div className="flex min-h-0 flex-1">
+        {sidebar && (
+          <aside className="w-68 shrink-0 max-lg:absolute max-lg:inset-y-0 max-lg:top-16 max-lg:left-0 max-lg:z-30 max-lg:rounded-r-3xl max-lg:bg-(--cal-canvas) max-lg:shadow-(--cal-shadow)">
+            <Sidebar
+              snapshot={snapshot}
+              date={date}
+              me={identity.id}
+              canCreate={canCreate}
+              live={features?.live ?? false}
+              startingCall={startingCall}
+              onDate={(day) => setDate(startOfDay(day))}
+              onCreate={() => createSoon()}
+              onMeetNow={() => void meetNow()}
+              onJoin={(entry) => join(entry.event)}
+              onInvite={createSoon}
+            />
+          </aside>
+        )}
+        <main className="mr-4 mb-4 min-w-0 flex-1 overflow-hidden rounded-3xl bg-(--cal-surface) max-lg:ml-4">
+          {(view === "day" || view === "week") && (
+            <TimeGrid
+              snapshot={snapshot}
+              days={days}
+              me={identity.id}
+              canCreate={canCreate && !open}
+              canEdit={canEdit}
+              onOpen={(entry, anchor) => setOpen({ entry, anchor })}
+              onCreate={create}
+              onMove={move}
+              onSelectDay={showDay}
+            />
+          )}
+          {view === "month" && (
+            <MonthGrid
+              snapshot={snapshot}
+              date={date}
+              me={identity.id}
+              canCreate={canCreate && !open}
+              onOpen={(entry, anchor) => setOpen({ entry, anchor })}
+              onCreate={create}
+              onSelectDay={showDay}
+            />
+          )}
+          {view === "agenda" && (
+            <Agenda
+              snapshot={snapshot}
+              date={date}
+              onOpen={(entry, anchor) => setOpen({ entry, anchor })}
+              onJoin={(entry) => join(entry.event)}
+              onCreate={canCreate ? () => createSoon() : undefined}
+            />
+          )}
+        </main>
+      </div>
+
+      {open && openEvent && (
+        <EventCard
+          key={open.entry.key}
+          entry={{ ...open.entry, event: openEvent }}
+          anchor={open.anchor}
+          snapshot={snapshot}
+          me={identity.id}
+          canEdit={canEdit(open.entry)}
+          canAnswer={Boolean(me)}
+          meetingLink={meetingLink}
+          onJoin={() => join(openEvent)}
+          onEdit={() => edit({ ...open.entry, event: openEvent })}
+          onRemove={async () => {
+            const removed = await run((from) => from.removeEvent(openEvent.id));
+            if (removed) {
+              setOpen(null);
+              notify("Event deleted");
+            }
+            return removed;
+          }}
+          onAnswer={(response) =>
+            void run((from) => from.rsvp(openEvent.id, response))
+          }
+          onCopy={(text) => void copy(text)}
+          onClose={() => setOpen(null)}
+        />
+      )}
+      {draft && (
+        <EventDialog
+          draft={draft}
+          snapshot={snapshot}
+          me={identity.id}
+          live={features?.live ?? false}
+          onSave={save}
+          onClose={() => setDraft(null)}
+        />
+      )}
+      {settings && (
+        <SettingsDialog
+          calendar={calendar}
+          onClose={() => setSettings(false)}
+        />
+      )}
+      {!me && !looking && (
+        <Dialog
+          title={`Join ${snapshot.name}`}
+          onClose={() => setLooking(true)}
+          className="max-w-md"
+        >
+          <JoinPanel calendar={calendar} />
+        </Dialog>
+      )}
+      {invited && (
+        <InviteDialog
+          event={invited}
+          link={callLink(invited, meetingLink)}
+          onDownload={() =>
+            downloadIcs(invited, snapshot, callLink(invited, meetingLink))
+          }
+          onCopy={(text) => void copy(text)}
+          onClose={() => setInvited(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+/** The calendar sends no email, so the reader passes the invitation on. */
+function InviteDialog({
+  event,
+  link,
+  onDownload,
+  onCopy,
+  onClose,
+}: {
+  event: CalendarEvent;
+  link: string | null;
+  onDownload: () => void;
+  onCopy: (text: string) => void;
+  onClose: () => void;
+}) {
+  const guests = outsideGuests(event).map((guest) => guest.name);
+  return (
+    <Dialog
+      title="Send the invitation"
+      onClose={onClose}
+      footer={
+        <Button variant="primary" onClick={onClose}>
+          Done
+        </Button>
+      }
+    >
+      <p className="text-sm">
+        {event.title} is saved. {guests.join(", ")}{" "}
+        {guests.length === 1 ? "isn't a member" : "aren't members"} of this
+        calendar yet, so let them know yourself.
+      </p>
+      <div className="mt-5 flex flex-wrap gap-2">
+        <Button
+          variant="soft"
+          icon="mail"
+          onClick={() => window.open(mailtoLink(event, link), "_self")}
+        >
+          Write an email
+        </Button>
+        <Button icon="download" onClick={onDownload}>
+          Download calendar file
+        </Button>
+        {link && (
+          <Button icon="copy" onClick={() => onCopy(link)}>
+            Copy call link
+          </Button>
+        )}
+      </div>
+    </Dialog>
+  );
+}

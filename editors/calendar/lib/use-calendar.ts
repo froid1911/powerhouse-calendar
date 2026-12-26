@@ -1,0 +1,172 @@
+import {
+  getDriveName,
+  makeDriveSlug,
+  usePHNavigation,
+  usePHToast,
+  useSelectedDriveSafe,
+} from "@powerhousedao/reactor-browser";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  CalendarApi,
+  CalendarApiError,
+  useGraphqlBase,
+  type CalendarFeatures,
+  type CalendarMember,
+  type CalendarSnapshot,
+} from "./api.js";
+import { useIdentity, type Identity } from "./identity.js";
+
+/** Catches changes that reach the document without the API, such as another tool's. */
+const REFRESH_MS = 60_000;
+
+export type Calendar = {
+  api: CalendarApi | null;
+  snapshot: CalendarSnapshot | null;
+  features: CalendarFeatures | null;
+  identity: Identity;
+  /** The reader's membership, or null while they only look at the calendar. */
+  me: CalendarMember | null;
+  driveName: string;
+  status: "loading" | "ready" | "empty" | "error";
+  error: string | null;
+  /** Runs a change and shows its result. Reports a failure and returns false. */
+  run: (
+    change: (api: CalendarApi) => Promise<CalendarSnapshot>,
+  ) => Promise<boolean>;
+  reload: () => void;
+  notify: (message: string, type?: "success" | "error" | "info") => void;
+  /** The link that opens a meeting in this calendar. */
+  meetingLink: (roomId: string) => string;
+};
+
+export const messageOf = (error: unknown) =>
+  error instanceof Error ? error.message : "Something went wrong. Try again.";
+
+export function useCalendar(): Calendar {
+  const base = useGraphqlBase();
+  const [drive] = useSelectedDriveSafe();
+  const driveId = drive?.header.id;
+  const identity = useIdentity();
+  const toast = usePHToast();
+  const navigation = usePHNavigation();
+  const [snapshot, setSnapshot] = useState<CalendarSnapshot | null>(null);
+  const [features, setFeatures] = useState<CalendarFeatures | null>(null);
+  const [status, setStatus] = useState<Calendar["status"]>("loading");
+  const [error, setError] = useState<string | null>(null);
+
+  const api = useMemo(
+    () =>
+      base && driveId && identity.settled
+        ? new CalendarApi(base, driveId, identity.id)
+        : null,
+    [base, driveId, identity.settled, identity.id],
+  );
+
+  const load = useCallback(
+    async (from: CalendarApi, isCurrent: () => boolean) => {
+      try {
+        const [next, offers] = await Promise.all([from.get(), from.features()]);
+        if (!isCurrent()) return;
+        setSnapshot(next);
+        setFeatures(offers);
+        setStatus("ready");
+        setError(null);
+      } catch (cause) {
+        if (!isCurrent()) return;
+        if (
+          cause instanceof CalendarApiError &&
+          cause.code === "CALENDAR_NOT_FOUND"
+        ) {
+          setStatus("empty");
+          const offers = await from.features().catch(() => null);
+          if (isCurrent()) setFeatures(offers);
+          return;
+        }
+        setError(messageOf(cause));
+        // A calendar on screen stays there while the connection comes back.
+        setStatus((before) => (before === "ready" ? before : "error"));
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!api) return;
+    let current = true;
+    let asked = 0;
+    let shown = 0;
+    // Answers can overtake each other, and an older one is out of date.
+    const refresh = () => {
+      asked += 1;
+      const request = asked;
+      void load(api, () => {
+        if (!current || request < shown) return false;
+        shown = request;
+        return true;
+      });
+    };
+    refresh();
+    const unsubscribe = api.subscribe((change) => {
+      if (change.kind !== "ROOM_UPDATED") refresh();
+    });
+    const timer = setInterval(refresh, REFRESH_MS);
+    window.addEventListener("focus", refresh);
+    return () => {
+      current = false;
+      unsubscribe();
+      clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [api, load]);
+
+  const notify = useCallback<Calendar["notify"]>(
+    (message, type = "success") => toast?.(message, { type }),
+    [toast],
+  );
+
+  const run = useCallback<Calendar["run"]>(
+    async (change) => {
+      if (!api) return false;
+      try {
+        setSnapshot(await change(api));
+        setStatus("ready");
+        return true;
+      } catch (cause) {
+        notify(messageOf(cause), "error");
+        return false;
+      }
+    },
+    [api, notify],
+  );
+
+  const meetingLink = useCallback(
+    (roomId: string) => {
+      const path = drive
+        ? navigation.hrefFor?.({ driveSlug: makeDriveSlug(drive) })
+        : undefined;
+      const url = new URL(path ?? location.pathname, location.origin);
+      url.searchParams.set("meet", roomId);
+      return url.href;
+    },
+    [drive, navigation],
+  );
+
+  return {
+    api,
+    snapshot,
+    features,
+    identity,
+    me: snapshot?.members.find((member) => member.id === identity.id) ?? null,
+    driveName: drive ? getDriveName(drive) : "Calendar",
+    status: base ? status : "error",
+    error: base ? error : "This drive isn't on a Switchboard.",
+    run,
+    reload: () => {
+      if (!api) return;
+      setStatus("loading");
+      void load(api, () => true);
+    },
+    notify,
+    meetingLink,
+  };
+}

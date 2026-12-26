@@ -1,0 +1,626 @@
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import type { CalendarApi, CalendarRoom } from "../../lib/api.js";
+import {
+  connectCall,
+  dismissCallError,
+  getCall,
+  leaveCall,
+  REACTIONS,
+  sendReaction,
+  setCamera,
+  setMicrophone,
+  setScreenShare,
+  startSound,
+  subscribeCall,
+  type CallEnd,
+} from "../../lib/livekit.js";
+import { formatTime } from "../../lib/schedule.js";
+import { messageOf, type Calendar } from "../../lib/use-calendar.js";
+import { useNow } from "../../lib/use-now.js";
+import { Icon } from "../icons.js";
+import { Button, IconButton, Notice, Spinner, useDismiss } from "../ui.js";
+import { Lobby, type JoinChoice } from "./Lobby.js";
+import { RoundButton } from "./RoundButton.js";
+import { SidePanel, type Panel } from "./SidePanel.js";
+import { Stage } from "./Stage.js";
+
+export const useCall = () => useSyncExternalStore(subscribeCall, getCall);
+
+const ENDS: Record<CallEnd | "left", string> = {
+  left: "You left the meeting",
+  ended: "The host ended the meeting",
+  removed: "The host removed you from the meeting",
+  elsewhere: "You joined this meeting in another window",
+  lost: "The connection was lost",
+};
+
+const ROOM_REFRESH_MS = 8000;
+
+/** The room document of a meeting, kept current. */
+function useRoom(api: CalendarApi | null, roomId: string) {
+  const [room, setRoom] = useState<CalendarRoom | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!api) return;
+    let current = true;
+    let asked = 0;
+    let shown = 0;
+    const load = async () => {
+      asked += 1;
+      const request = asked;
+      try {
+        const next = await api.getRoom(roomId);
+        // Answers can overtake each other, and an older one is out of date.
+        if (!current || request < shown) return;
+        shown = request;
+        setRoom(next);
+        setError(null);
+      } catch (cause) {
+        if (current) setError(messageOf(cause));
+      }
+    };
+    void load();
+    const unsubscribe = api.subscribe((change) => {
+      if (change.roomId === roomId || change.kind === "RECONNECTED")
+        void load();
+    });
+    // Nobody announces a lost connection, so the list of people is asked for.
+    const timer = setInterval(() => void load(), ROOM_REFRESH_MS);
+    return () => {
+      current = false;
+      unsubscribe();
+      clearInterval(timer);
+    };
+  }, [api, roomId]);
+  return { room, setRoom, error };
+}
+
+/** A whole meeting, from the lobby to the goodbye. It fills its parent. */
+export function Meeting({
+  calendar,
+  roomId,
+  onClose,
+  onMinimize,
+}: {
+  calendar: Calendar;
+  roomId: string;
+  onClose: () => void;
+  /** Goes back to the calendar and stays in the call. */
+  onMinimize?: () => void;
+}) {
+  const { api, identity, me, features, notify, meetingLink } = calendar;
+  const { room, setRoom, error } = useRoom(api, roomId);
+  const call = useCall();
+  const [joining, setJoining] = useState(false);
+  const [joinError, setJoinError] = useState<string | null>(null);
+  const [left, setLeft] = useState(false);
+  const inCall = call.roomId === roomId && call.status !== "idle";
+
+  const change = useCallback(
+    async (
+      action: (api: CalendarApi) => Promise<CalendarRoom>,
+    ): Promise<boolean> => {
+      if (!api) return false;
+      try {
+        setRoom(await action(api));
+        return true;
+      } catch (cause) {
+        notify(messageOf(cause), "error");
+        return false;
+      }
+    },
+    [api, notify, setRoom],
+  );
+
+  async function join(choice: JoinChoice) {
+    if (!api) return;
+    setJoining(true);
+    setJoinError(null);
+    try {
+      const previous = getCall();
+      if (
+        previous.roomId &&
+        previous.roomId !== roomId &&
+        previous.status !== "idle"
+      ) {
+        await leaveCall();
+        await api.leaveRoom(previous.roomId).catch(() => undefined);
+      }
+      const joined = await api.joinRoom(
+        roomId,
+        choice.name || identity.name || "Guest",
+      );
+      setRoom(joined);
+      const pass = await api.voicePass(roomId);
+      await connectCall({
+        ...pass,
+        ...choice,
+        roomId,
+        title: joined.title,
+        // A closed tab leaves the room too, or its name would stay in the lobby.
+        onPageClose: () =>
+          void api.leaveRoom(roomId, true).catch(() => undefined),
+      });
+      setLeft(false);
+    } catch (cause) {
+      setJoinError(messageOf(cause));
+      await api.leaveRoom(roomId).catch(() => undefined);
+    }
+    setJoining(false);
+  }
+
+  async function leave() {
+    setLeft(true);
+    await leaveCall();
+    await change((from) => from.leaveRoom(roomId));
+  }
+
+  async function endForAll() {
+    if (!(await change((from) => from.endRoom(roomId)))) return;
+    setLeft(true);
+    await leaveCall();
+  }
+
+  if (error && !room) {
+    return (
+      <Centered>
+        <h1 className="text-2xl font-medium">This meeting can't be opened</h1>
+        <p className="mt-2 text-(--cal-dim)">{error}</p>
+        <Button variant="primary" className="mt-6" onClick={onClose}>
+          Go to the calendar
+        </Button>
+      </Centered>
+    );
+  }
+  if (!room || !features) {
+    return (
+      <Centered>
+        <Spinner label="Opening the meeting…" />
+      </Centered>
+    );
+  }
+
+  if (inCall && call.status !== "connecting") {
+    return (
+      <InCall
+        room={room}
+        myId={identity.id}
+        isHost={
+          room.hostId === identity.id ||
+          me?.role === "OWNER" ||
+          me?.role === "ADMIN"
+        }
+        link={meetingLink(roomId)}
+        change={change}
+        notify={notify}
+        onLeave={() => void leave()}
+        onEnd={() => void endForAll()}
+        onMinimize={onMinimize}
+      />
+    );
+  }
+
+  const end = left ? "left" : call.roomId === roomId ? call.end : null;
+  if (end && !joining) {
+    return (
+      <Centered>
+        <h1 className="text-3xl font-medium">{ENDS[end]}</h1>
+        <div className="mt-8 flex flex-wrap justify-center gap-3">
+          <Button
+            onClick={() => {
+              setLeft(false);
+              void leaveCall();
+            }}
+          >
+            Join again
+          </Button>
+          <Button variant="primary" onClick={onClose}>
+            Go to the calendar
+          </Button>
+        </div>
+      </Centered>
+    );
+  }
+
+  return (
+    <div className="flex size-full flex-col overflow-y-auto">
+      <div className="flex justify-end p-3">
+        <IconButton
+          icon="close"
+          label="Back to the calendar"
+          onClick={onClose}
+        />
+      </div>
+      <Lobby
+        room={room}
+        myId={identity.id}
+        defaultName={me?.name ?? identity.name}
+        needsName={!me}
+        live={features.live}
+        joining={joining}
+        error={joinError}
+        onJoin={(choice) => void join(choice)}
+      />
+    </div>
+  );
+}
+
+function Centered({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="grid size-full place-items-center p-6 text-center">
+      <div>{children}</div>
+    </div>
+  );
+}
+
+function InCall({
+  room,
+  myId,
+  isHost,
+  link,
+  change,
+  notify,
+  onLeave,
+  onEnd,
+  onMinimize,
+}: {
+  room: CalendarRoom;
+  myId: string;
+  isHost: boolean;
+  link: string;
+  change: (
+    action: (api: CalendarApi) => Promise<CalendarRoom>,
+  ) => Promise<boolean>;
+  notify: Calendar["notify"];
+  onLeave: () => void;
+  onEnd: () => void;
+  onMinimize?: () => void;
+}) {
+  const call = useCall();
+  const now = useNow(10_000);
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const [seen, setSeen] = useState(room.chat.length);
+  const [menu, setMenu] = useState<"react" | "leave" | null>(null);
+  const [news, setNews] = useState<string | null>(null);
+  const known = useRef<Map<string, string> | null>(null);
+  const handUp = room.raisedHands.includes(myId);
+  const unread = panel === "chat" ? 0 : Math.max(0, room.chat.length - seen);
+  const canShare = "getDisplayMedia" in (navigator.mediaDevices ?? {});
+
+  // Says who came and who left.
+  useEffect(() => {
+    const before = known.current;
+    const current = new Map(
+      call.people
+        .filter((person) => !person.isLocal)
+        .map((person) => [person.id, person.name]),
+    );
+    known.current = current;
+    if (!before) return;
+    const came = [...current].find(([id]) => !before.has(id));
+    const went = [...before].find(([id]) => !current.has(id));
+    if (came) setNews(`${came[1]} joined`);
+    else if (went) setNews(`${went[1]} left`);
+  }, [call.people]);
+  useEffect(() => {
+    if (!news) return;
+    const timer = setTimeout(() => setNews(null), 4000);
+    return () => clearTimeout(timer);
+  }, [news]);
+
+  // The same shortcuts as in other call apps: Ctrl or Cmd with D and E.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey)
+        return;
+      if (event.key === "d") {
+        event.preventDefault();
+        void setMicrophone(!getCall().micOn);
+      } else if (event.key === "e") {
+        event.preventDefault();
+        void setCamera(!getCall().cameraOn);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const copyLink = () => {
+    navigator.clipboard.writeText(link).then(
+      () => notify("Link copied"),
+      () => notify("The link couldn't be copied", "error"),
+    );
+  };
+  const togglePanel = (next: Panel | null) => {
+    // What was said while the chat was open has been read.
+    if (panel === "chat") setSeen(room.chat.length);
+    setPanel(panel === next ? null : next);
+  };
+  const status =
+    call.status === "reconnecting"
+      ? "Connection lost. Reconnecting…"
+      : (news ?? null);
+
+  return (
+    <div className="flex size-full flex-col">
+      <div className="relative flex min-h-0 flex-1 gap-3 p-3 pb-0">
+        <div className="relative min-w-0 flex-1">
+          <Stage people={call.people} raisedHands={room.raisedHands} />
+          <div className="pointer-events-none absolute inset-x-0 top-3 z-10 flex flex-col items-center gap-2 px-4">
+            {status && (
+              <p
+                role="status"
+                className="rounded-full bg-(--cal-raised) px-4 py-2 text-sm shadow-(--cal-shadow)"
+              >
+                {status}
+              </p>
+            )}
+            {call.soundBlocked && (
+              <Button
+                variant="primary"
+                className="pointer-events-auto"
+                onClick={() => void startSound()}
+              >
+                Turn on sound
+              </Button>
+            )}
+            {call.error && (
+              <div className="pointer-events-auto flex items-center rounded-xl bg-(--cal-raised) pl-1 shadow-(--cal-shadow)">
+                <Notice>{call.error}</Notice>
+                <IconButton
+                  icon="close"
+                  label="Dismiss"
+                  onClick={dismissCallError}
+                />
+              </div>
+            )}
+          </div>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute bottom-4 left-6 z-10"
+          >
+            {call.reactions.map((reaction, index) => (
+              <span
+                key={reaction.key}
+                className="cal-float absolute bottom-0 flex flex-col items-center gap-1"
+                style={{ left: (index % 5) * 56 }}
+              >
+                <span className="text-4xl">{reaction.emoji}</span>
+                <span className="rounded-full bg-black/60 px-2 py-0.5 text-xs whitespace-nowrap text-white">
+                  {reaction.name}
+                </span>
+              </span>
+            ))}
+          </div>
+          {call.people.length === 1 && !panel && !call.screenOn && (
+            <div className="cal-pop absolute bottom-4 left-4 z-10 max-w-80 rounded-2xl bg-(--cal-surface) p-5 text-sm shadow-(--cal-shadow) max-sm:hidden">
+              <p className="text-base font-medium">You're the only one here</p>
+              <p className="mt-1 text-(--cal-dim)">
+                Send this link to the people you want to meet.
+              </p>
+              <Button
+                variant="primary"
+                icon="copy"
+                className="mt-4"
+                onClick={copyLink}
+              >
+                Copy link
+              </Button>
+            </div>
+          )}
+        </div>
+        {panel && (
+          <SidePanel
+            panel={panel}
+            room={room}
+            people={call.people}
+            myId={myId}
+            isHost={isHost}
+            link={link}
+            onClose={() => togglePanel(null)}
+            onCopy={copyLink}
+            onSend={(text) => change((api) => api.sendRoomChat(room.id, text))}
+            onRemove={(id) =>
+              void change((api) => api.removeFromRoom(room.id, id))
+            }
+            onLowerHand={(id) =>
+              void change((api) => api.setHand(room.id, false, id))
+            }
+            onLock={(locked) =>
+              void change((api) => api.updateRoom(room.id, { locked }))
+            }
+            onAllowGuests={(allowGuests) =>
+              void change((api) => api.updateRoom(room.id, { allowGuests }))
+            }
+          />
+        )}
+      </div>
+
+      <footer className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-4 px-5 py-4 max-lg:grid-cols-[auto_auto] max-lg:justify-center max-sm:gap-2 max-sm:px-2">
+        <p className="flex min-w-0 items-center gap-3 font-medium max-lg:hidden">
+          <span className="shrink-0 tabular-nums">{formatTime(now)}</span>
+          <span className="h-4 w-px shrink-0 bg-(--cal-line)" />
+          <span className="truncate">{room.title}</span>
+          {room.locked && (
+            <Icon name="lock" className="text-lg text-(--cal-dim)" />
+          )}
+        </p>
+        <div className="flex items-center gap-2.5 max-sm:gap-1.5">
+          <RoundButton
+            icon={call.micOn ? "mic" : "micOff"}
+            label={
+              call.micOn
+                ? "Turn off microphone (Ctrl+D)"
+                : "Turn on microphone (Ctrl+D)"
+            }
+            off={!call.micOn}
+            onClick={() => void setMicrophone(!call.micOn)}
+          />
+          <RoundButton
+            icon={call.cameraOn ? "video" : "videoOff"}
+            label={
+              call.cameraOn
+                ? "Turn off camera (Ctrl+E)"
+                : "Turn on camera (Ctrl+E)"
+            }
+            off={!call.cameraOn}
+            onClick={() => void setCamera(!call.cameraOn)}
+          />
+          {canShare && (
+            <RoundButton
+              icon="screen"
+              label={
+                call.screenOn ? "Stop sharing your screen" : "Share your screen"
+              }
+              on={call.screenOn}
+              onClick={() => void setScreenShare(!call.screenOn)}
+            />
+          )}
+          <div className="relative">
+            <RoundButton
+              icon="smile"
+              label="Send a reaction"
+              on={menu === "react"}
+              aria-expanded={menu === "react"}
+              onClick={() => setMenu(menu === "react" ? null : "react")}
+            />
+            {menu === "react" && (
+              <Popup
+                onClose={() => setMenu(null)}
+                className="flex rounded-full p-1.5"
+              >
+                {REACTIONS.map((emoji) => (
+                  <button
+                    key={emoji}
+                    type="button"
+                    onClick={() => void sendReaction(emoji)}
+                    className="grid size-11 place-items-center rounded-full text-2xl transition hover:scale-115 hover:bg-(--cal-hover)"
+                  >
+                    {emoji}
+                  </button>
+                ))}
+              </Popup>
+            )}
+          </div>
+          <RoundButton
+            icon="hand"
+            label={handUp ? "Lower your hand" : "Raise your hand"}
+            on={handUp}
+            onClick={() => void change((api) => api.setHand(room.id, !handUp))}
+          />
+          <div className="relative">
+            <button
+              type="button"
+              aria-label="Leave the call"
+              title="Leave the call"
+              aria-expanded={isHost ? menu === "leave" : undefined}
+              onClick={() =>
+                isHost && call.people.length > 1
+                  ? setMenu(menu === "leave" ? null : "leave")
+                  : onLeave()
+              }
+              className="grid h-12 w-18 place-items-center rounded-full bg-[#d6382d] text-3xl text-white transition hover:bg-[#e54a3f] max-sm:w-14"
+            >
+              <Icon name="hangUp" className="" />
+            </button>
+            {menu === "leave" && (
+              <Popup
+                onClose={() => setMenu(null)}
+                className="w-60 rounded-2xl p-1.5 text-sm"
+              >
+                <button
+                  type="button"
+                  onClick={onLeave}
+                  className="w-full rounded-xl px-4 py-3 text-left hover:bg-(--cal-hover)"
+                >
+                  Leave the call
+                </button>
+                <button
+                  type="button"
+                  onClick={onEnd}
+                  className="w-full rounded-xl px-4 py-3 text-left text-(--cal-danger) hover:bg-(--cal-hover)"
+                >
+                  End the call for everyone
+                </button>
+              </Popup>
+            )}
+          </div>
+        </div>
+        <div className="flex items-center justify-end gap-1">
+          {onMinimize && (
+            <IconButton
+              icon="minimize"
+              label="Show the calendar"
+              onClick={onMinimize}
+              className="max-sm:hidden"
+            />
+          )}
+          <IconButton
+            icon="info"
+            label="Meeting details"
+            aria-pressed={panel === "info"}
+            onClick={() => togglePanel("info")}
+            className="aria-pressed:text-(--cal-accent) max-sm:hidden"
+          />
+          <span className="relative">
+            <IconButton
+              icon="people"
+              label="People"
+              aria-pressed={panel === "people"}
+              onClick={() => togglePanel("people")}
+              className="aria-pressed:text-(--cal-accent)"
+            />
+            <Count value={call.people.length} />
+          </span>
+          <span className="relative">
+            <IconButton
+              icon="chat"
+              label={unread ? `Messages, ${unread} new` : "Messages"}
+              aria-pressed={panel === "chat"}
+              onClick={() => togglePanel("chat")}
+              className="aria-pressed:text-(--cal-accent)"
+            />
+            {unread > 0 && <Count value={unread} strong />}
+          </span>
+        </div>
+      </footer>
+    </div>
+  );
+}
+
+function Count({ value, strong = false }: { value: number; strong?: boolean }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`pointer-events-none absolute -top-0.5 -right-0.5 grid h-4.5 min-w-4.5 place-items-center rounded-full px-1 text-[11px] font-semibold ${strong ? "bg-(--cal-accent) text-(--cal-on-accent)" : "bg-(--cal-hover)"}`}
+    >
+      {value}
+    </span>
+  );
+}
+
+function Popup({
+  children,
+  className = "",
+  onClose,
+}: {
+  children: React.ReactNode;
+  className?: string;
+  onClose: () => void;
+}) {
+  const ref = useDismiss<HTMLDivElement>(onClose);
+  return (
+    <div
+      ref={ref}
+      className={`cal-pop absolute bottom-15 left-1/2 z-30 -translate-x-1/2 bg-(--cal-raised) shadow-(--cal-shadow) ${className}`}
+    >
+      {children}
+    </div>
+  );
+}
