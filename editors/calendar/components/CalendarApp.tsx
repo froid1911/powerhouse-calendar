@@ -19,6 +19,7 @@ import {
   type ScheduleView,
 } from "../lib/schedule.js";
 import { messageOf, useCalendar } from "../lib/use-calendar.js";
+import { useDriveIcon } from "../lib/use-drive-icon.js";
 import { useReminders } from "../lib/use-reminders.js";
 import { can } from "../../../lib/schedule.js";
 import { Agenda } from "./Agenda.js";
@@ -56,6 +57,7 @@ function initialView(): ScheduleView {
 const meetingInUrl = () => new URLSearchParams(location.search).get("meet");
 
 export function CalendarApp() {
+  useDriveIcon();
   const calendar = useCalendar();
   const {
     snapshot,

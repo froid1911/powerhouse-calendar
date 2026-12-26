@@ -58,6 +58,8 @@ For development, copy `.env.example` to `.env` and run `npm run livekit`, which 
 | `calendar-index`        | Processor: tables of calendars, events and rooms.                                        |
 | `calendar`              | Drive app. The editors of both document types open the same views.                       |
 
+**The icon.** A drive with this app gets the calendar icon (`assets/brand/app-icon.svg`) the first time somebody who may change the drive opens it. A new version of the icon replaces an earlier one; an icon that someone chose stays.
+
 If the app looks for the API in the wrong place, set `localStorage["calendar:graphql"]` to the Switchboard's GraphQL URL, such as `https://switchboard.example.com/graphql`.
 
 ## Powerhouse project

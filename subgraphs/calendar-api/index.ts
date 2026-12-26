@@ -17,6 +17,7 @@ import { ph, type DocumentOf } from "document-model";
 import { GraphQLError } from "graphql";
 import { Calendar } from "../../document-models/calendar/index.js";
 import { MeetingRoom } from "../../document-models/meeting-room/index.js";
+import { driveIconToSet } from "../../lib/app-icon.js";
 import {
   actorId,
   assertCanEditEvent,
@@ -78,9 +79,6 @@ const WEEKDAYS = [
 
 const PASS_SECONDS = 300;
 const CACHE_KEY = Symbol.for("powerhouse-calendar.api.cache");
-const APP_ICON_SVG =
-  '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" id="powerhouse-calendar-app-icon"><title>Calendar</title><rect width="512" height="512" rx="68" fill="#17233a"/><rect x="112" y="104" width="288" height="304" rx="40" fill="#ffffff"/><path d="M112 184h288" stroke="#ff6b6b" stroke-width="24"/><rect x="152" y="226" width="58" height="44" rx="10" fill="#2f80ed"/><rect x="302" y="226" width="58" height="44" rx="10" fill="#2f80ed"/><rect x="152" y="318" width="58" height="44" rx="10" fill="#ffb020"/><rect x="302" y="318" width="58" height="44" rx="10" fill="#ffb020"/></svg>';
-const APP_ICON_URL = `data:image/svg+xml,${encodeURIComponent(APP_ICON_SVG)}`;
 
 /** Survives a reload of this module, so two copies never create a document twice. */
 function locks(): Map<string, Promise<unknown>> {
@@ -381,13 +379,14 @@ export class CalendarApiSubgraph extends Subgraph {
           joinedAt: nowIso(),
         }),
       ]);
-      const icon = (drive.state as { global?: { icon?: string | null } }).global
-        ?.icon;
-      if (!icon) {
+      const icon = driveIconToSet(
+        (drive.state as { global?: { icon?: string | null } }).global?.icon,
+      );
+      if (icon) {
         // Decoration only: a drive without the icon still works.
-        await this.execute(request, driveId, [
-          setDriveIcon({ icon: APP_ICON_URL }),
-        ]).catch(() => undefined);
+        await this.execute(request, driveId, [setDriveIcon({ icon })]).catch(
+          () => undefined,
+        );
       }
       return saved;
     });
