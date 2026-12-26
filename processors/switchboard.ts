@@ -3,8 +3,8 @@
  * This file is auto-generated and updated by codegen
  */
 import type { ProcessorFactoryBuilder } from "@powerhousedao/reactor-browser";
-import { messageIndexFactoryBuilder } from "processors/message-index";
+import { calendarIndexFactoryBuilder } from "processors/calendar-index";
 
 export const processorFactoryBuilders: ProcessorFactoryBuilder[] = [
-  messageIndexFactoryBuilder,
+  calendarIndexFactoryBuilder,
 ];

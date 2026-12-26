@@ -5,7 +5,7 @@ import config from "../../powerhouse.config.json" with { type: "json" };
 
 /** @satisfies {PHHost} */
 export default {
-  name: "power-chat-connect",
+  name: "powerhouse-calendar-connect",
 
   // `ph run connect` (sugar: `ph connect` once hosts are active) imports
   // and calls this module. Options here are consumed by the runner and never
@@ -53,8 +53,8 @@ export default {
   config: config.connect ?? {},
 
   profile: {
-    appId: "inc.powerhouse.connect.power-chat",
-    name: "power-chat",
+    appId: "inc.powerhouse.connect.powerhouse-calendar",
+    name: "Power Calendar",
   },
 
   // Standalone Connect runs its OWN reactor (reactorClient derived from the
@@ -68,6 +68,6 @@ export default {
     backends: {
       main: { kind: "worker" },
     },
-    drives: [{ slug: "powerhouse", name: "power-chat" }],
+    drives: [{ slug: "powerhouse", name: "Powerhouse Calendar" }],
   },
 };

@@ -1,13 +1,13 @@
 {
-  "name": "powerhouse-calendar",
-  "version": "1.13.0",
-  "description": "A Discord-style chat for Powerhouse: every drive is a server, and history scales to millions of messages.",
+  "name": "@froid1911/powerhouse-calendar",
+  "version": "1.0.0",
+  "description": "A shared team calendar for Powerhouse drives, with invitations, repeating events and built-in video meetings.",
   "keywords": [
-    "chat",
-    "discord",
+    "calendar",
     "document-model",
     "drive-app",
-    "powerhouse"
+    "powerhouse",
+    "meeting-room"
   ],
   "license": "AGPL-3.0-only",
   "files": [
@@ -49,26 +49,10 @@
       "types": "./dist/types/subgraphs/index.d.ts",
       "node": "./dist/node/subgraphs/index.mjs"
     },
-    "./scalars": {
-      "types": "./dist/types/scalars/index.d.ts",
-      "browser": "./dist/browser/scalars/index.js",
-      "node": "./dist/node/scalars/index.mjs"
-    },
-    "./connect-routes": {
-      "browser": "./dist/browser/connect-routes.js"
-    },
     "./processors": {
       "types": "./dist/types/processors/index.d.ts",
       "browser": "./dist/browser/processors/index.js",
       "node": "./dist/node/processors/index.mjs"
-    },
-    "./pieces": {
-      "types": "./dist/types/pieces/index.d.ts",
-      "node": "./dist/node/pieces/index.mjs"
-    },
-    "./pieces/*": {
-      "types": "./dist/types/pieces/*/index.d.ts",
-      "node": "./dist/node/pieces/*/index.mjs"
     },
     "./manifest": "./dist/powerhouse.manifest.json",
     "./style.css": "./dist/style.css"
@@ -88,11 +72,11 @@
     "connect": "ph-cli run connect",
     "build": "ph-cli build",
     "vetra": "ph-cli run vetra",
-    "mcp": "ph-cli mcp"
+    "mcp": "ph-cli mcp",
+    "livekit": "docker run --rm --name calendar-livekit -p 7880:7880 -p 7881:7881 -p 50100-50120:50100-50120/udp livekit/livekit-server:v1.14.1 --dev --bind 0.0.0.0 --node-ip 127.0.0.1 --udp-port 50100-50120"
   },
   "dependencies": {
-    "livekit-client": "2.26.3",
-    "web-push": "4.0.0"
+    "livekit-client": "2.26.3"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.3.15",
@@ -105,7 +89,6 @@
     "@powerhousedao/document-engineering": "1.40.5",
     "@powerhousedao/host-core": "6.3.7",
     "@powerhousedao/ph-cli": "6.3.7",
-    "@powerhousedao/pieces-framework": "6.3.7",
     "@powerhousedao/reactor": "6.3.7",
     "@powerhousedao/reactor-api": "6.3.7",
     "@powerhousedao/reactor-browser": "6.3.7",
@@ -120,10 +103,8 @@
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.0.1",
     "@vitest/coverage-v8": "5.0.3",
-    "date-fns": "4.3.0",
     "document-model": "6.3.7",
     "graphql": "16.12.0",
-    "graphql-tag": "2.12.6",
     "kysely": "0.28.16",
     "oxfmt": "0.68.0",
     "oxlint": "1.83.0",
@@ -145,7 +126,6 @@
     "@tanstack/react-router": "^1.170.41",
     "document-model": "6.3.7",
     "graphql": "^16",
-    "graphql-tag": "^2",
     "kysely": "^0.28",
     "react": "^19",
     "react-dom": "^19",

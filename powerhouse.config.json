@@ -15,7 +15,7 @@
         "keep": 3
       },
       "types": {
-        "powerchat/message-bucket": {
+        "calendar/calendar": {
           "interval": 100,
           "keep": 1
         }
@@ -26,7 +26,7 @@
   "packageRegistryUrl": "https://registry.vetra.io",
   "connect": {
     "branding": {
-      "appName": "Power Chat",
+      "appName": "Calendar",
       "icon": null,
       "favicon": null,
       "loader": null
@@ -93,7 +93,7 @@
   "vetra": {
     "connectPort": 2267,
     "previewDrive": {
-      "app": "power-chat"
+      "app": "calendar"
     }
   },
   "assistant": {

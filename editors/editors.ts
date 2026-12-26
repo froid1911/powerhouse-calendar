@@ -3,12 +3,12 @@
  * This file is auto-generated and updated by codegen
  */
 import type { EditorModule } from "document-model";
-import { ChatServerEditor } from "./chat-server-editor/module.js";
-import { MessageBucketEditor } from "./message-bucket-editor/module.js";
-import { PowerChat } from "./power-chat/module.js";
+import { CalendarEditor } from "./calendar-editor/module.js";
+import { Calendar } from "./calendar/module.js";
+import { MeetingRoomEditor } from "./meeting-room-editor/module.js";
 
 export const editors: EditorModule[] = [
-  ChatServerEditor,
-  MessageBucketEditor,
-  PowerChat,
+  Calendar,
+  CalendarEditor,
+  MeetingRoomEditor,
 ];

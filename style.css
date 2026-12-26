@@ -4,294 +4,181 @@
 /* Connect's tokens, rules and classes, generated in this one build. */
 @import "@powerhousedao/connect/tailwind.css";
 
-/* The package's own tokens and rules, for its editors and routes: ph build
-     ships them in the package's stylesheet. Theme Connect in hosts/connect/style.css. */
-
-/* ── Power Chat ──────────────────────────────────────────────────────────
-   A reactor control room at night: plum surfaces, amber for storage and
-   activity, teal for presence. Everything is scoped to .pc-root. */
 @layer external-packages {
-  .pc-root {
-    --pc-rail: #1a1625;
-    --pc-side: #211c2e;
-    --pc-chat: #28223a;
-    --pc-raised: #3a3150;
-    --pc-hover: #322b45;
-    --pc-line: #3b3350;
-    --pc-input: #332c47;
-    --pc-text: #eeeaf6;
-    --pc-text-2: #a79fbb;
-    --pc-text-3: #7a7290;
-    --pc-amber: #ffb547;
-    --pc-amber-ink: #2a1a00;
-    --pc-amber-dim: #8a6a35;
-    --pc-amber-glow: rgba(255, 181, 71, 0.16);
-    --pc-teal: #3dd6c4;
-    --pc-danger: #ff6b7a;
-    --pc-mention: rgba(255, 181, 71, 0.09);
-    --pc-font: "Onest", ui-sans-serif, system-ui, sans-serif;
-    --pc-display: "Unbounded", "Onest", ui-sans-serif, sans-serif;
-    --pc-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
-
-    font-family: var(--pc-font);
-    color: var(--pc-text);
-    background: var(--pc-rail);
-    font-size: 15px;
-    line-height: 1.45;
-    -webkit-font-smoothing: antialiased;
+  /* The calendar's own palette. It follows Connect's light and dark theme. */
+  .cal-app {
+    --cal-canvas: #f3f6fb;
+    --cal-surface: #ffffff;
+    --cal-raised: #ffffff;
+    --cal-hover: #e9eef6;
+    --cal-line: #dde3ec;
+    --cal-ink: #1c2230;
+    --cal-dim: #596275;
+    --cal-accent: #1857c4;
+    --cal-on-accent: #ffffff;
+    --cal-soft: #d6e4ff;
+    --cal-on-soft: #0b2f73;
+    --cal-now: #d3352b;
+    --cal-danger: #b3261e;
+    --cal-off: rgb(28 34 48 / 0.035);
+    --cal-shadow:
+      0 1px 2px rgb(20 30 55 / 0.12), 0 8px 28px rgb(20 30 55 / 0.16);
+    color: var(--cal-ink);
+    color-scheme: light;
+  }
+  :root.dark .cal-app {
+    --cal-canvas: #11141b;
+    --cal-surface: #181c25;
+    --cal-raised: #222734;
+    --cal-hover: #2a3040;
+    --cal-line: #2c3241;
+    --cal-ink: #e7eaf2;
+    --cal-dim: #a1a9bb;
+    --cal-accent: #a9c7ff;
+    --cal-on-accent: #0a2a66;
+    --cal-soft: #26407a;
+    --cal-on-soft: #dbe7ff;
+    --cal-now: #ff8a80;
+    --cal-danger: #ffb4ab;
+    --cal-off: rgb(0 0 0 / 0.2);
+    --cal-shadow: 0 1px 3px rgb(0 0 0 / 0.5), 0 12px 36px rgb(0 0 0 / 0.5);
+    color-scheme: dark;
   }
 
-  .pc-root *::selection {
-    background: rgba(255, 181, 71, 0.35);
+  /* Event colours: full strength on light, pastel with dark ink on dark. */
+  .cal-app [data-hue] {
+    --hue: #2264d1;
+    --hue-ink: #ffffff;
+  }
+  .cal-app [data-hue="leaf"] {
+    --hue: #1d7a45;
+  }
+  .cal-app [data-hue="grape"] {
+    --hue: #7a3fb8;
+  }
+  .cal-app [data-hue="coral"] {
+    --hue: #c2452a;
+  }
+  .cal-app [data-hue="sun"] {
+    --hue: #f2b52c;
+    --hue-ink: #392600;
+  }
+  .cal-app [data-hue="rose"] {
+    --hue: #c2306f;
+  }
+  .cal-app [data-hue="slate"] {
+    --hue: #566075;
+  }
+  :root.dark .cal-app [data-hue] {
+    --hue: #9dc0fb;
+    --hue-ink: #0c2652;
+  }
+  :root.dark .cal-app [data-hue="leaf"] {
+    --hue: #8fd3a8;
+    --hue-ink: #07331b;
+  }
+  :root.dark .cal-app [data-hue="grape"] {
+    --hue: #cfaef2;
+    --hue-ink: #331056;
+  }
+  :root.dark .cal-app [data-hue="coral"] {
+    --hue: #f6ab97;
+    --hue-ink: #4a1408;
+  }
+  :root.dark .cal-app [data-hue="sun"] {
+    --hue: #f4d07c;
+    --hue-ink: #3a2700;
+  }
+  :root.dark .cal-app [data-hue="rose"] {
+    --hue: #f3a7c7;
+    --hue-ink: #4c0b29;
+  }
+  :root.dark .cal-app [data-hue="slate"] {
+    --hue: #b8c0d1;
+    --hue-ink: #1f2634;
   }
 
-  .pc-root :focus-visible {
-    outline: 2px solid var(--pc-amber);
-    outline-offset: 2px;
-    border-radius: 6px;
+  .cal-event {
+    background: var(--hue);
+    color: var(--hue-ink);
   }
-
-  .pc-display {
-    font-family: var(--pc-display);
-    letter-spacing: -0.01em;
+  /* An invitation without an answer is only an outline. */
+  .cal-event[data-answer="none"] {
+    background: var(--cal-surface);
+    color: var(--cal-ink);
+    box-shadow: inset 0 0 0 1.5px var(--hue);
   }
-
-  .pc-scroll {
-    scrollbar-width: thin;
-    scrollbar-color: #4a4063 transparent;
-  }
-  .pc-scroll::-webkit-scrollbar {
-    width: 10px;
-  }
-  .pc-scroll::-webkit-scrollbar-thumb {
-    background: #4a4063;
-    border: 3px solid transparent;
-    background-clip: padding-box;
-    border-radius: 99px;
-  }
-
-  /* Server icons morph from circle to squircle when active, like a dial. */
-  .pc-server-icon {
-    border-radius: 50%;
-    transition:
-      border-radius 180ms ease,
-      background-color 180ms ease,
-      transform 120ms ease;
-  }
-  .pc-server-icon:hover,
-  .pc-server-icon[data-active="true"] {
-    border-radius: 30%;
-  }
-  .pc-server-icon:active {
-    transform: translateY(1px);
-  }
-  .pc-pill {
-    transition:
-      height 180ms ease,
-      opacity 180ms ease;
-  }
-
-  /* Message text */
-  .pc-message-text {
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
-  .pc-message-text code {
-    font-family: var(--pc-mono);
-    font-size: 0.86em;
-    background: #1d1829;
-    border: 1px solid var(--pc-line);
-    border-radius: 5px;
-    padding: 0.08em 0.36em;
-  }
-  .pc-message-text pre {
-    font-family: var(--pc-mono);
-    font-size: 13px;
-    line-height: 1.55;
-    background: #1d1829;
-    border: 1px solid var(--pc-line);
-    border-radius: 8px;
-    padding: 10px 12px;
-    margin: 4px 0;
-    max-width: 720px;
-    overflow-x: auto;
-    white-space: pre;
-  }
-  /* The block has the frame; inline code's would draw one around every line */
-  .pc-message-text pre code {
-    background: none;
-    border: 0;
-    padding: 0;
-    font-size: inherit;
-  }
-  .pc-message-text a {
-    color: #8fd8ff;
-    text-decoration: none;
-  }
-  .pc-message-text a:hover {
-    text-decoration: underline;
-  }
-  .pc-mention-chip {
-    background: rgba(255, 181, 71, 0.18);
-    color: #ffd08a;
-    border-radius: 4px;
-    padding: 0 3px;
-    font-weight: 500;
-  }
-
-  /* The bucket strip: the channel's history as documents. */
-  .pc-bucket {
-    position: relative;
-    height: 6px;
-    border-radius: 2px;
-    background: #3a3150;
-    overflow: hidden;
-    flex: 1 1 0;
-    min-width: 3px;
-  }
-  .pc-bucket > span {
-    position: absolute;
-    inset: 0 auto 0 0;
-    background: var(--pc-amber-dim);
-  }
-  .pc-bucket[data-open="true"] > span {
-    background: var(--pc-amber);
-    box-shadow: 0 0 10px rgba(255, 181, 71, 0.7);
-  }
-
-  .pc-tile {
-    aspect-ratio: 1;
-    border-radius: 4px;
-    background: #2f2842;
-    position: relative;
-    overflow: hidden;
-    transition: transform 120ms ease;
-  }
-  .pc-tile:hover {
-    transform: scale(1.18);
-    z-index: 1;
-  }
-  .pc-tile > span {
-    position: absolute;
-    inset: auto 0 0 0;
-    background: linear-gradient(180deg, #c98c33, #8a6a35);
-  }
-  .pc-tile[data-open="true"] {
-    outline: 1px solid var(--pc-amber);
-  }
-  .pc-tile[data-open="true"] > span {
-    background: var(--pc-amber);
-    box-shadow: 0 0 14px rgba(255, 181, 71, 0.8);
-  }
-
-  .pc-typing-dot {
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: var(--pc-text-2);
-    animation: pc-bounce 1.2s infinite ease-in-out;
-  }
-  .pc-typing-dot:nth-child(2) {
-    animation-delay: 0.15s;
-  }
-  .pc-typing-dot:nth-child(3) {
-    animation-delay: 0.3s;
-  }
-  @keyframes pc-bounce {
-    0%,
-    60%,
-    100% {
-      transform: translateY(0);
-      opacity: 0.5;
-    }
-    30% {
-      transform: translateY(-3px);
-      opacity: 1;
-    }
-  }
-
-  .pc-speaking {
-    box-shadow:
-      0 0 0 3px var(--pc-teal),
-      0 0 24px rgba(61, 214, 196, 0.45);
-  }
-
-  .pc-flash {
-    animation: pc-flash 1.6s ease-out;
-  }
-  @keyframes pc-flash {
-    0% {
-      background: rgba(255, 181, 71, 0.22);
-    }
-    100% {
-      background: transparent;
-    }
-  }
-
-  .pc-panel-in {
-    animation: pc-panel-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
-  }
-  @keyframes pc-panel-in {
-    from {
-      transform: translateX(24px);
-      opacity: 0;
-    }
-    to {
-      transform: translateX(0);
-      opacity: 1;
-    }
-  }
-
-  /* A placeholder while a file or a GIF loads. */
-  .pc-shimmer {
-    background-image: linear-gradient(
-      100deg,
-      transparent 20%,
-      rgba(255, 255, 255, 0.06) 50%,
-      transparent 80%
+  .cal-event[data-answer="maybe"] {
+    background: repeating-linear-gradient(
+      -45deg,
+      var(--hue) 0 7px,
+      color-mix(in oklab, var(--hue) 82%, var(--cal-surface)) 7px 14px
     );
-    background-size: 200% 100%;
-    animation: pc-shimmer 1.4s linear infinite;
   }
-  @keyframes pc-shimmer {
-    from {
-      background-position: 200% 0;
-    }
-    to {
-      background-position: -200% 0;
-    }
+  .cal-event[data-answer="no"] {
+    background: var(--cal-surface);
+    color: var(--cal-dim);
+    box-shadow: inset 0 0 0 1px var(--cal-line);
+    text-decoration: line-through;
   }
 
-  .pc-float {
-    animation: pc-float 3.2s ease-out both;
+  .cal-app :focus-visible {
+    outline: 2px solid var(--cal-accent);
+    outline-offset: 2px;
   }
-  @keyframes pc-float {
-    0% {
-      transform: translateY(20px) scale(0.4);
+
+  /* The call always has a dark stage, so faces and shared screens stand out. */
+  .cal-stage {
+    --cal-canvas: #14161b;
+    --cal-surface: #1e2128;
+    --cal-raised: #2a2e38;
+    --cal-hover: #363b47;
+    --cal-line: #363b47;
+    --cal-ink: #eceef4;
+    --cal-dim: #a9b0c0;
+    --cal-accent: #a9c7ff;
+    --cal-on-accent: #0a2a66;
+    --cal-soft: #26407a;
+    --cal-on-soft: #dbe7ff;
+    --cal-danger: #ffb4ab;
+    --cal-shadow: 0 12px 36px rgb(0 0 0 / 0.55);
+    background: var(--cal-canvas);
+    color: var(--cal-ink);
+    color-scheme: dark;
+  }
+
+  @keyframes cal-pop {
+    from {
       opacity: 0;
+      transform: scale(0.97);
     }
-    12% {
-      transform: translateY(0) scale(1.1);
-      opacity: 1;
+  }
+  @keyframes cal-float {
+    0% {
+      opacity: 0;
+      transform: translateY(20px) scale(0.6);
     }
-    70% {
+    15% {
       opacity: 1;
+      transform: translateY(0) scale(1);
     }
     100% {
-      transform: translateY(-260px) scale(1);
       opacity: 0;
+      transform: translateY(-240px);
     }
   }
-
+  .cal-pop {
+    animation: cal-pop 120ms ease-out;
+  }
+  .cal-float {
+    animation: cal-float 4s ease-out forwards;
+  }
   @media (prefers-reduced-motion: reduce) {
-    .pc-root .pc-float {
-      animation: none !important;
+    .cal-pop {
+      animation: none;
     }
-    .pc-root *,
-    .pc-root *::before,
-    .pc-root *::after {
-      animation-duration: 1ms !important;
-      transition-duration: 1ms !important;
+    .cal-float {
+      animation-name: none;
     }
   }
 }

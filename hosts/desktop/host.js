@@ -32,15 +32,15 @@ export default {
     // 2. PREBUILT/HAND-MAINTAINED shell: point `shell.project` at a checkout.
     // shell: {
     //   project: "../ph-win-desktop",
-    //   window: { title: "power-chat", width: 1440, height: 900 },
+    //   window: { title: "Power Calendar", width: 1440, height: 900 },
     //   tray: true,
     //   fileAssociations: [".phd"],
     // },
   },
 
   profile: {
-    appId: "inc.powerhouse.desktop.power-chat",
-    name: "power-chat Desktop",
+    appId: "inc.powerhouse.desktop.powerhouse-calendar",
+    name: "Power Calendar Desktop",
   },
 
   config: {

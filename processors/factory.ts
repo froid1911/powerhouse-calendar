@@ -1,7 +1,3 @@
-/**
- * WARNING: DO NOT EDIT
- * This file is auto-generated and updated by codegen
- */
 import type {
   IProcessorHostModule,
   ProcessorRecord,
@@ -15,21 +11,14 @@ export const processorFactory = async (module: IProcessorHostModule) => {
       : await import("./switchboard.js");
 
   const factories = await Promise.all(
-    processorFactoryBuilders.map(
-      async (buildFactory) => await buildFactory(module),
-    ),
+    processorFactoryBuilders.map((buildFactory) => buildFactory(module)),
   );
 
-  // Return the inner function that will be called for each drive
   return async (driveHeader: PHDocumentHeader): Promise<ProcessorRecord[]> => {
     const processors: ProcessorRecord[] = [];
-
-    // Call each cached factory with the driveHeader
     for (const factory of factories) {
-      const factoryProcessors = await factory(driveHeader, module.processorApp);
-      processors.push(...factoryProcessors);
+      processors.push(...(await factory(driveHeader)));
     }
-
     return processors;
   };
 };

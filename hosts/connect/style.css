@@ -3,8 +3,22 @@
 /* Colours: a semantic token (--primary, --background, ...) takes a light value
      on :root and a dark one on :root.dark; on :root alone it wins in dark mode too. */
 :root {
+  --primary: oklch(0.56 0.20 259);
+  --primary-foreground: oklch(0.99 0 0);
+  --background: oklch(0.985 0.003 260);
+  --foreground: oklch(0.22 0.02 265);
+  --muted: oklch(0.94 0.01 265);
+  --muted-foreground: oklch(0.48 0.02 265);
+  --border: oklch(0.88 0.01 265);
 }
 :root.dark {
+  --primary: oklch(0.72 0.17 250);
+  --primary-foreground: oklch(0.16 0.02 260);
+  --background: oklch(0.17 0.01 265);
+  --foreground: oklch(0.93 0.01 265);
+  --muted: oklch(0.23 0.01 265);
+  --muted-foreground: oklch(0.74 0.01 265);
+  --border: oklch(0.31 0.01 265);
 }
 /* static: the page keeps these tokens even unused, as packages' classes read them. */
 @theme static {

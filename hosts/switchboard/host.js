@@ -3,7 +3,7 @@ import config from "../../powerhouse.config.json" with { type: "json" };
 
 /** @satisfies {PHHost} */
 export default {
-  name: "power-chat-switchboard",
+  name: "powerhouse-calendar-switchboard",
 
   runner: {
     module: "@powerhousedao/ph-cli/runners/switchboard",
@@ -30,12 +30,8 @@ export default {
     // list and point Connect at it (as a remote client / remote drive), so
     // the drive is OWNED in exactly one place.
     drives: [
-      { slug: "powerhouse", name: "power-chat" },
-      // Chat servers live here; Connect syncs this drive and opens it in the chat app.
-      { slug: "power-chat", name: "Power Chat", preferredEditor: "power-chat" },
-      // Every Message Bucket lives here. Only Switchboard holds it: browsers read
-      // history through the power-chat-api subgraph instead of syncing it.
-      { slug: "power-chat-archive", name: "Power Chat Archive" },
+      { slug: "powerhouse", name: "powerhouse-calendar" },
+      { slug: "calendar", name: "Power Calendar", preferredEditor: "calendar" },
     ],
   },
 };

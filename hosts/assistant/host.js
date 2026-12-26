@@ -9,7 +9,7 @@ import config from "../../powerhouse.config.json" with { type: "json" };
 
 /** @satisfies {PHHost} */
 export default {
-  name: "power-chat-assistant",
+  name: "powerhouse-calendar-assistant",
 
   runner: {
     module: "@powerhousedao/clint/mastra-runner",
@@ -17,8 +17,8 @@ export default {
   },
 
   profile: {
-    appId: "inc.powerhouse.assistant.power-chat",
-    name: "power-chat Assistant",
+    appId: "inc.powerhouse.assistant.powerhouse-calendar",
+    name: "Power Calendar Assistant",
   },
 
   // A reactor host — hosting "remote": the runner attaches a reactor CLIENT
