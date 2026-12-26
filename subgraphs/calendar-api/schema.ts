@@ -1,0 +1,162 @@
+/**
+ * GraphQL types for the calendar-api subgraph. Prefixing every type with
+ * Calendar avoids collisions in Switchboard's supergraph.
+ */
+import { ph } from "document-model";
+
+export const CalendarMember = ph.object("CalendarMemberDto", {
+  fields: {
+    id: ph.String({ required: true }),
+    name: ph.String({ required: true }),
+    role: ph.String({ required: true }),
+    email: ph.String(),
+    avatarColor: ph.String(),
+    joinedAt: ph.String({ required: true }),
+  },
+});
+
+export const CalendarAvailability = ph.object("CalendarAvailabilityDto", {
+  fields: {
+    id: ph.String({ required: true }),
+    weekday: ph.String({ required: true }),
+    startMinutes: ph.Int({ required: true }),
+    endMinutes: ph.Int({ required: true }),
+    kind: ph.String({ required: true }),
+  },
+});
+
+export const CalendarReminder = ph.object("CalendarReminderDto", {
+  fields: {
+    id: ph.String({ required: true }),
+    minutesBefore: ph.Int({ required: true }),
+  },
+});
+
+export const CalendarAttendee = ph.object("CalendarAttendeeDto", {
+  fields: {
+    id: ph.String({ required: true }),
+    name: ph.String({ required: true }),
+    email: ph.String(),
+    response: ph.String(),
+  },
+});
+
+export const CalendarEvent = ph.object("CalendarEventDto", {
+  fields: {
+    id: ph.String({ required: true }),
+    title: ph.String({ required: true }),
+    description: ph.String(),
+    location: ph.String(),
+    startAt: ph.String({ required: true }),
+    endAt: ph.String({ required: true }),
+    allDay: ph.Boolean({ required: true }),
+    timezone: ph.String({ required: true }),
+    status: ph.String({ required: true }),
+    createdBy: ph.String({ required: true }),
+    /** ROOM, LINK or NONE. */
+    conference: ph.String({ required: true }),
+    conferenceUrl: ph.String(),
+    roomId: ph.String(),
+    color: ph.String(),
+    attendees: ph.list(ph.ref(CalendarAttendee, { required: true }), {
+      required: true,
+    }),
+    reminders: ph.list(ph.ref(CalendarReminder), { required: true }),
+    recurrence: ph.String(),
+    recurrenceUntil: ph.String(),
+    updatedAt: ph.String({ required: true }),
+  },
+});
+
+export const CalendarRoomMember = ph.object("CalendarRoomMemberDto", {
+  fields: {
+    id: ph.String({ required: true }),
+    name: ph.String({ required: true }),
+    role: ph.String({ required: true }),
+    canVideo: ph.Boolean({ required: true }),
+    canScreen: ph.Boolean({ required: true }),
+    canRecord: ph.Boolean({ required: true }),
+  },
+});
+
+export const CalendarRoomChat = ph.object("CalendarRoomChatDto", {
+  fields: {
+    id: ph.String({ required: true }),
+    authorId: ph.String({ required: true }),
+    authorName: ph.String({ required: true }),
+    text: ph.String({ required: true }),
+    at: ph.String({ required: true }),
+  },
+});
+
+export const CalendarRoom = ph.object("CalendarRoomDto", {
+  fields: {
+    id: ph.String({ required: true }),
+    title: ph.String({ required: true }),
+    purpose: ph.String(),
+    calendarId: ph.String(),
+    eventId: ph.String(),
+    kind: ph.String({ required: true }),
+    hostId: ph.String(),
+    startedBy: ph.String(),
+    startedAt: ph.String(),
+    endedAt: ph.String(),
+    locked: ph.Boolean({ required: true }),
+    recording: ph.Boolean({ required: true }),
+    allowGuests: ph.Boolean({ required: true }),
+    live: ph.Boolean({ required: true }),
+    members: ph.list(ph.ref(CalendarRoomMember), { required: true }),
+    chat: ph.list(ph.ref(CalendarRoomChat), { required: true }),
+    raisedHands: ph.list(ph.String({ required: true }), { required: true }),
+  },
+});
+
+export const CalendarSnapshot = ph.object("CalendarSnapshotDto", {
+  fields: {
+    driveId: ph.String({ required: true }),
+    calendarId: ph.String({ required: true }),
+    name: ph.String({ required: true }),
+    description: ph.String(),
+    timezone: ph.String({ required: true }),
+    defaultDurationMinutes: ph.Int({ required: true }),
+    members: ph.list(ph.ref(CalendarMember, { required: true }), {
+      required: true,
+    }),
+    availability: ph.list(ph.ref(CalendarAvailability, { required: true }), {
+      required: true,
+    }),
+    events: ph.list(ph.ref(CalendarEvent, { required: true }), {
+      required: true,
+    }),
+  },
+});
+
+export const CalendarFeatures = ph.object("CalendarFeatures", {
+  fields: {
+    /** Whether LiveKit credentials are configured on this Switchboard. */
+    live: ph.Boolean({ required: true }),
+    liveKitUrl: ph.String(),
+    /** Whether this host knows signed-in callers. */
+    checksIdentity: ph.Boolean({ required: true }),
+  },
+});
+
+export const CalendarVoicePass = ph.object("CalendarVoicePass", {
+  fields: {
+    url: ph.String({ required: true }),
+    token: ph.String({ required: true }),
+    roomId: ph.String({ required: true }),
+    canTalk: ph.Boolean({ required: true }),
+    expiresInSeconds: ph.Int({ required: true }),
+  },
+});
+
+export const CalendarEventLine = ph.object("CalendarEventDtoLine", {
+  fields: {
+    kind: ph.String({ required: true }),
+    driveId: ph.String(),
+    calendarId: ph.String(),
+    roomId: ph.String(),
+    at: ph.String({ required: true }),
+  },
+});

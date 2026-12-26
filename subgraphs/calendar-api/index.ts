@@ -1,0 +1,1242 @@
+/**
+ * Calendar API: one calendar per drive, with its events, members, working
+ * hours, invitations and meeting rooms. Calls run on a LiveKit server when one
+ * is configured. Switchboard signs the passes and never carries the media.
+ */
+import {
+  AuthorizationPolicy,
+  ForbiddenError,
+  rejectionGraphQLError,
+  Subgraph,
+  type Context,
+  type SchemaBuilder,
+  type SubgraphSchemaEntry,
+} from "@powerhousedao/reactor-api";
+import { setDriveIcon } from "@powerhousedao/shared/document-drive";
+import { ph, type DocumentOf } from "document-model";
+import { GraphQLError } from "graphql";
+import { Calendar } from "../../document-models/calendar/index.js";
+import { MeetingRoom } from "../../document-models/meeting-room/index.js";
+import {
+  actorId,
+  assertCanEditEvent,
+  assertMemberAction,
+  findMember,
+  type Member,
+} from "./access.js";
+import { publish, subscribe } from "./bus.js";
+import type { CalendarBusEvent, CalendarBusKind } from "./bus.js";
+import {
+  endCall,
+  idsInCall,
+  liveKitConfig,
+  removeFromCall,
+  signLiveKitToken,
+} from "./livekit.js";
+import {
+  CalendarEventLine,
+  CalendarFeatures,
+  CalendarRoom,
+  CalendarSnapshot,
+  CalendarVoicePass,
+} from "./schema.js";
+
+export const CALENDAR_TYPE = "calendar/calendar";
+export const ROOM_TYPE = "calendar/meeting-room";
+
+type CalendarDocument = DocumentOf<typeof Calendar>;
+type CalendarState = CalendarDocument["state"]["global"];
+type RoomDocument = DocumentOf<typeof MeetingRoom>;
+type RoomState = RoomDocument["state"]["global"];
+type Attendee = Parameters<
+  typeof Calendar.actions.createEvent
+>[0]["attendees"][number];
+type Actions = Parameters<
+  NonNullable<Context["clients"]["write"]>["execute"]
+>[2];
+
+const ROLES = ["OWNER", "ADMIN", "MEMBER", "GUEST"] as const;
+const RESPONSES = ["YES", "NO", "MAYBE"] as const;
+const CONFERENCES = ["ROOM", "LINK", "NONE"] as const;
+const RECURRENCES = [
+  "DAILY",
+  "WEEKDAYS",
+  "WEEKLY",
+  "BIWEEKLY",
+  "MONTHLY",
+  "YEARLY",
+] as const;
+const WEEKDAYS = [
+  "MONDAY",
+  "TUESDAY",
+  "WEDNESDAY",
+  "THURSDAY",
+  "FRIDAY",
+  "SATURDAY",
+  "SUNDAY",
+] as const;
+
+const PASS_SECONDS = 300;
+const CACHE_KEY = Symbol.for("powerhouse-calendar.api.cache");
+const APP_ICON_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" id="powerhouse-calendar-app-icon"><title>Calendar</title><rect width="512" height="512" rx="68" fill="#17233a"/><rect x="112" y="104" width="288" height="304" rx="40" fill="#ffffff"/><path d="M112 184h288" stroke="#ff6b6b" stroke-width="24"/><rect x="152" y="226" width="58" height="44" rx="10" fill="#2f80ed"/><rect x="302" y="226" width="58" height="44" rx="10" fill="#2f80ed"/><rect x="152" y="318" width="58" height="44" rx="10" fill="#ffb020"/><rect x="302" y="318" width="58" height="44" rx="10" fill="#ffb020"/></svg>';
+const APP_ICON_URL = `data:image/svg+xml,${encodeURIComponent(APP_ICON_SVG)}`;
+
+/** Survives a reload of this module, so two copies never create a document twice. */
+function locks(): Map<string, Promise<unknown>> {
+  const holder = globalThis as { [CACHE_KEY]?: Map<string, Promise<unknown>> };
+  holder[CACHE_KEY] ??= new Map();
+  return holder[CACHE_KEY];
+}
+
+async function withLock<T>(key: string, task: () => Promise<T>): Promise<T> {
+  const held = locks();
+  const previous = held.get(key) ?? Promise.resolve();
+  const run = previous.then(task, task);
+  const settled = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  held.set(key, settled);
+  try {
+    return await run;
+  } finally {
+    if (held.get(key) === settled) held.delete(key);
+  }
+}
+
+const nowIso = () => new Date().toISOString();
+
+function badInput(message: string): GraphQLError {
+  return new GraphQLError(message, { extensions: { code: "BAD_USER_INPUT" } });
+}
+
+function oneOf<const T extends string>(
+  value: string,
+  allowed: readonly T[],
+  what: string,
+): T {
+  const found = allowed.find((item) => item === value);
+  if (!found) throw badInput(`${what} must be one of ${allowed.join(", ")}.`);
+  return found;
+}
+
+function iso(value: string, what: string): string {
+  const time = Date.parse(value);
+  if (!Number.isFinite(time)) throw badInput(`${what} is not a date.`);
+  return new Date(time).toISOString();
+}
+
+function eventDto(event: CalendarState["events"][number]) {
+  return {
+    ...event,
+    description: event.description ?? null,
+    location: event.location ?? null,
+    timezone: event.timezone ?? "UTC",
+    // Events from before this field had a room each.
+    conference: event.conference ?? "ROOM",
+    conferenceUrl: event.conferenceUrl ?? null,
+    roomId: event.roomId ?? null,
+    color: event.color ?? null,
+    recurrence: event.recurrence ?? null,
+    recurrenceUntil: event.recurrenceUntil ?? null,
+    attendees: event.attendees.map((attendee) => ({
+      ...attendee,
+      email: attendee.email ?? null,
+      response: attendee.response ?? null,
+    })),
+  };
+}
+
+function snapshot(driveId: string, calendarId: string, state: CalendarState) {
+  return {
+    driveId,
+    calendarId,
+    name: state.name,
+    description: state.description ?? null,
+    timezone: state.timezone,
+    defaultDurationMinutes: state.defaultDurationMinutes,
+    members: state.members.map((member) => ({
+      ...member,
+      email: member.email ?? null,
+      avatarColor: member.avatarColor ?? null,
+    })),
+    availability: state.availability.map((rule) => ({ ...rule })),
+    events: state.events.map(eventDto),
+  };
+}
+
+function roomDto(id: string, room: RoomState) {
+  return {
+    id,
+    title: room.title,
+    purpose: room.purpose ?? null,
+    calendarId: room.calendarId ?? null,
+    eventId: room.eventId ?? null,
+    kind: room.kind,
+    hostId: room.hostId ?? null,
+    startedBy: room.startedBy ?? null,
+    startedAt: room.startedAt ?? null,
+    endedAt: room.endedAt ?? null,
+    locked: room.locked,
+    recording: room.recording,
+    allowGuests: room.allowGuests,
+    live: room.members.length > 0 && !room.endedAt,
+    members: room.members.map((member) => ({ ...member })),
+    chat: room.chat.map((line) => ({ ...line })),
+    raisedHands: [...room.raisedHands],
+  };
+}
+
+async function* lines(events: AsyncIterableIterator<CalendarBusEvent>) {
+  try {
+    for await (const event of events) {
+      yield {
+        calendarEvents: {
+          kind: event.kind,
+          driveId: event.driveId,
+          calendarId: event.calendarId ?? null,
+          roomId: event.roomId ?? null,
+          at: event.at,
+        },
+      };
+    }
+  } finally {
+    await events.return?.();
+  }
+}
+
+type LoadedCalendar = {
+  driveId: string;
+  calendarId: string;
+  state: CalendarState;
+  actor: string;
+  member: CalendarState["members"][number] | null;
+};
+
+type LoadedRoom = {
+  roomId: string;
+  driveId: string;
+  room: RoomState;
+  actor: string;
+  member: Member | null;
+  isHost: boolean;
+};
+
+export class CalendarApiSubgraph extends Subgraph {
+  static override readonly subgraphName = "calendar-api";
+
+  private checksIdentity(): boolean {
+    return this.authorizationService.config.policy !== AuthorizationPolicy.OPEN;
+  }
+
+  private actor(request: Context, claimed: string | null | undefined): string {
+    const id = actorId(request, claimed, this.checksIdentity());
+    if (!id) throw new ForbiddenError("until you sign in");
+    return id;
+  }
+
+  /** Checks access to the drive and returns its document id. */
+  private async driveId(
+    request: Context,
+    driveId: string,
+    write: boolean,
+  ): Promise<string> {
+    if (write) await this.assertCanWrite(driveId, request);
+    else await this.assertCanRead(driveId, request);
+    return this.resolveCanonicalDocumentId(driveId, request);
+  }
+
+  private async findCalendar(
+    request: Context,
+    driveId: string,
+  ): Promise<CalendarDocument | null> {
+    const found = await request.clients.read.find({
+      parentId: driveId,
+      type: CALENDAR_TYPE,
+    });
+    return (
+      found.results.find((document) =>
+        Calendar.utils.isDocumentOfType(document),
+      ) ?? null
+    );
+  }
+
+  private async loadCalendar(
+    request: Context,
+    args: { driveId: string; actorId?: string | null },
+  ): Promise<LoadedCalendar> {
+    const driveId = await this.driveId(request, args.driveId, true);
+    const calendar = await this.findCalendar(request, driveId);
+    if (!calendar) {
+      throw new GraphQLError("This drive has no calendar yet.", {
+        extensions: { code: "CALENDAR_NOT_FOUND" },
+      });
+    }
+    const state = calendar.state.global;
+    const actor = this.actor(request, args.actorId);
+    return {
+      driveId,
+      calendarId: calendar.header.id,
+      state,
+      actor,
+      member: findMember(state, actor),
+    };
+  }
+
+  private async execute(
+    request: Context,
+    documentId: string,
+    actions: Actions,
+  ): Promise<void> {
+    const write = await request.clients.write.execute(
+      documentId,
+      "main",
+      actions,
+    );
+    const { job } = await write.readable;
+    const rejected = job.result?.actions.find(
+      (action) => action.kind !== "applied",
+    );
+    if (rejected) throw rejectionGraphQLError(rejected);
+  }
+
+  private async writeCalendar(
+    request: Context,
+    loaded: LoadedCalendar,
+    actions: Actions,
+    kind: CalendarBusKind = "CALENDAR_UPDATED",
+  ) {
+    await this.execute(request, loaded.calendarId, actions);
+    publish({
+      kind,
+      driveId: loaded.driveId,
+      calendarId: loaded.calendarId,
+      at: nowIso(),
+    });
+    const updated = await request.clients.read.get(loaded.calendarId);
+    if (!Calendar.utils.isDocumentOfType(updated))
+      throw badInput("That is not a calendar.");
+    return snapshot(loaded.driveId, loaded.calendarId, updated.state.global);
+  }
+
+  private eventOf(
+    loaded: LoadedCalendar,
+    id: string,
+  ): CalendarState["events"][number] {
+    const event = loaded.state.events.find((item) => item.id === id);
+    if (!event) {
+      throw new GraphQLError("This event no longer exists.", {
+        extensions: { code: "EVENT_NOT_FOUND" },
+      });
+    }
+    return event;
+  }
+
+  private async setUp(
+    request: Context,
+    args: {
+      driveId: string;
+      name?: string | null;
+      timezone?: string | null;
+      yourName?: string | null;
+      email?: string | null;
+      actorId?: string | null;
+    },
+  ) {
+    const driveId = await this.driveId(request, args.driveId, true);
+    return withLock(`calendar:${driveId}`, async () => {
+      const existing = await this.findCalendar(request, driveId);
+      if (existing)
+        return snapshot(driveId, existing.header.id, existing.state.global);
+      const actor = this.actor(request, args.actorId);
+      const drive = await request.clients.read.get(driveId);
+      const name = args.name?.trim() || drive.header.name || "Calendar";
+      const document = Calendar.utils.createDocument();
+      document.header.name = name;
+      const created = await request.clients.write.create(document, driveId);
+      await created.readable;
+      const timezone =
+        args.timezone?.trim() ||
+        process.env.CALENDAR_DEFAULT_TIMEZONE?.trim() ||
+        "UTC";
+      const calendar: LoadedCalendar = {
+        driveId,
+        calendarId: created.documentId,
+        state: document.state.global,
+        actor,
+        member: null,
+      };
+      const saved = await this.writeCalendar(request, calendar, [
+        Calendar.actions.setCalendar({
+          name,
+          timezone,
+          defaultDurationMinutes: 30,
+        }),
+        Calendar.actions.addMember({
+          id: actor,
+          name: args.yourName?.trim() || "Owner",
+          email: args.email ?? null,
+          role: "OWNER",
+          joinedAt: nowIso(),
+        }),
+      ]);
+      const icon = (drive.state as { global?: { icon?: string | null } }).global
+        ?.icon;
+      if (!icon) {
+        // Decoration only: a drive without the icon still works.
+        await this.execute(request, driveId, [
+          setDriveIcon({ icon: APP_ICON_URL }),
+        ]).catch(() => undefined);
+      }
+      return saved;
+    });
+  }
+
+  private async createRoom(
+    request: Context,
+    loaded: LoadedCalendar,
+    room: { title: string; eventId: string | null; hostId: string },
+  ): Promise<string> {
+    const title = room.title.trim() || "Meeting";
+    const document = MeetingRoom.utils.createDocument();
+    document.header.name = title;
+    const created = await request.clients.write.create(
+      document,
+      loaded.driveId,
+    );
+    await created.readable;
+    await this.execute(request, created.documentId, [
+      MeetingRoom.actions.setUpRoom({
+        title,
+        calendarId: loaded.calendarId,
+        eventId: room.eventId,
+        hostId: room.hostId,
+        kind: "MEET",
+        locked: false,
+        recording: false,
+        allowGuests: true,
+      }),
+    ]);
+    return created.documentId;
+  }
+
+  private async loadRoom(
+    request: Context,
+    args: { roomId: string; actorId?: string | null },
+    write = true,
+  ): Promise<LoadedRoom> {
+    if (write) await this.assertCanWrite(args.roomId, request);
+    else await this.assertCanRead(args.roomId, request);
+    const document = await request.clients.read.get(args.roomId);
+    if (!MeetingRoom.utils.isDocumentOfType(document)) {
+      throw new GraphQLError("This link doesn't lead to a meeting.", {
+        extensions: { code: "ROOM_NOT_FOUND" },
+      });
+    }
+    const room = document.state.global;
+    const actor = this.actor(request, args.actorId);
+    const parents = await request.clients.read.getIncomingRelationships(
+      document.header.id,
+      "child",
+    );
+    const driveId = parents.results[0]?.header.id ?? "";
+    const calendar = driveId ? await this.findCalendar(request, driveId) : null;
+    const member = calendar ? findMember(calendar.state.global, actor) : null;
+    const isHost =
+      room.hostId === actor ||
+      member?.role === "OWNER" ||
+      member?.role === "ADMIN";
+    return { roomId: document.header.id, driveId, room, actor, member, isHost };
+  }
+
+  private async writeRoom(
+    request: Context,
+    loaded: LoadedRoom,
+    actions: Actions,
+  ) {
+    await this.execute(request, loaded.roomId, actions);
+    publish({
+      kind: "ROOM_UPDATED",
+      driveId: loaded.driveId,
+      roomId: loaded.roomId,
+      at: nowIso(),
+    });
+    const updated = await request.clients.read.get(loaded.roomId);
+    if (!MeetingRoom.utils.isDocumentOfType(updated))
+      throw badInput("That is not a meeting.");
+    return roomDto(loaded.roomId, updated.state.global);
+  }
+
+  private assertHost(loaded: LoadedRoom): void {
+    if (!loaded.isHost) throw new ForbiddenError("to control this meeting");
+  }
+
+  /** Members by id, everyone else by email. Known addresses resolve to the member. */
+  private attendees(
+    loaded: LoadedCalendar,
+    memberIds: readonly string[],
+    emails: readonly string[],
+    before: CalendarState["events"][number]["attendees"],
+  ): Attendee[] {
+    const responseOf = (id: string) =>
+      before.find((attendee) => attendee.id === id)?.response ?? null;
+    const list: Attendee[] = [];
+    const addMember = (member: CalendarState["members"][number]) =>
+      list.push({
+        id: member.id,
+        name: member.name,
+        email: member.email ?? null,
+        response: responseOf(member.id),
+      });
+    for (const id of memberIds) {
+      const member = findMember(loaded.state, id);
+      if (member) addMember(member);
+    }
+    for (const raw of emails) {
+      const email = raw.trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        throw badInput(`"${raw}" is not an email address.`);
+      }
+      const member = loaded.state.members.find((item) => item.email === email);
+      if (member) addMember(member);
+      else {
+        const id = `mailto:${email}`;
+        list.push({ id, name: email, email, response: responseOf(id) });
+      }
+    }
+    return list;
+  }
+
+  static override getSchema(
+    schema: SchemaBuilder<CalendarApiSubgraph>,
+  ): readonly SubgraphSchemaEntry<CalendarApiSubgraph>[] {
+    const drive = {
+      driveId: ph.String({ required: true }),
+      actorId: ph.String(),
+    };
+    const driveItem = { ...drive, id: ph.String({ required: true }) };
+    const room = {
+      roomId: ph.String({ required: true }),
+      actorId: ph.String(),
+    };
+    const calendarType = ph.ref(CalendarSnapshot, { required: true });
+    const roomType = ph.ref(CalendarRoom, { required: true });
+    const eventFields = {
+      description: ph.String(),
+      location: ph.String(),
+      timezone: ph.String(),
+      conference: ph.String(),
+      conferenceUrl: ph.String(),
+      color: ph.String(),
+      recurrence: ph.String(),
+      recurrenceUntil: ph.String(),
+      reminderMinutes: ph.Int(),
+      attendeeIds: ph.list(ph.String({ required: true })),
+      guestEmails: ph.list(ph.String({ required: true })),
+      allowOverlap: ph.Boolean(),
+    };
+
+    return [
+      schema.query("calendarFeatures", {
+        description:
+          "What this Switchboard offers: live calls, and whether it checks identity.",
+        type: ph.ref(CalendarFeatures, { required: true }),
+        resolve: ({ subgraph }) => {
+          const config = liveKitConfig();
+          return {
+            live: config.enabled,
+            liveKitUrl: config.url,
+            checksIdentity: subgraph.checksIdentity(),
+          };
+        },
+      }),
+      schema.query("calendarGet", {
+        description:
+          "Reads a drive's calendar with its events, members and working hours.",
+        args: { driveId: ph.String({ required: true }) },
+        type: calendarType,
+        resolve: async ({ args, request, subgraph }) => {
+          const driveId = await subgraph.driveId(request, args.driveId, false);
+          const calendar = await subgraph.findCalendar(request, driveId);
+          if (!calendar) {
+            throw new GraphQLError("This drive has no calendar yet.", {
+              extensions: { code: "CALENDAR_NOT_FOUND" },
+            });
+          }
+          return snapshot(driveId, calendar.header.id, calendar.state.global);
+        },
+      }),
+      schema.mutation("calendarSetUp", {
+        description:
+          "Creates the drive's calendar with the caller as its owner. Returns the calendar unchanged when there is one.",
+        args: {
+          ...drive,
+          name: ph.String(),
+          timezone: ph.String(),
+          yourName: ph.String(),
+          email: ph.String(),
+        },
+        type: calendarType,
+        resolve: ({ args, request, subgraph }) => subgraph.setUp(request, args),
+      }),
+      schema.mutation("calendarJoin", {
+        description: "Adds the caller to the calendar as a member.",
+        args: {
+          ...drive,
+          yourName: ph.String({ required: true }),
+          email: ph.String(),
+        },
+        type: calendarType,
+        resolve: async ({ args, request, subgraph }) => {
+          const loaded = await subgraph.loadCalendar(request, args);
+          if (loaded.member)
+            return snapshot(loaded.driveId, loaded.calendarId, loaded.state);
+          return subgraph.writeCalendar(request, loaded, [
+            Calendar.actions.addMember({
+              id: loaded.actor,
+              name: args.yourName,
+              email: args.email ?? null,
+              role: "MEMBER",
+              joinedAt: nowIso(),
+            }),
+          ]);
+        },
+      }),
+      schema.mutation("calendarUpdateProfile", {
+        description:
+          "Changes the caller's own name and email in this calendar.",
+        args: {
+          ...drive,
+          name: ph.String({ required: true }),
+          email: ph.String(),
+        },
+        type: calendarType,
+        resolve: async ({ args, request, subgraph }) => {
+          const loaded = await subgraph.loadCalendar(request, args);
+          return subgraph.writeCalendar(request, loaded, [
+            Calendar.actions.updateMember({
+              id: loaded.actor,
+              name: args.name,
+              ...(args.email === undefined ? {} : { email: args.email }),
+            }),
+          ]);
+        },
+      }),
+      schema.mutation("calendarSetSettings", {
+        args: {
+          ...drive,
+          name: ph.String({ required: true }),
+          description: ph.String(),
+          timezone: ph.String({ required: true }),
+          defaultDurationMinutes: ph.Int({ required: true }),
+        },
+        type: calendarType,
+        resolve: async ({ args, request, subgraph }) => {
+          const loaded = await subgraph.loadCalendar(request, args);
+          assertMemberAction(loaded.member, "manageSettings");
+          return subgraph.writeCalendar(request, loaded, [
+            Calendar.actions.setCalendar({
+              name: args.name,
+              description: args.description ?? null,
+              timezone: args.timezone,
+              defaultDurationMinutes: args.defaultDurationMinutes,
+            }),
+          ]);
+        },
+      }),
+      schema.mutation("calendarSetWorkingHours", {
+        description:
+          "Replaces the working hours with one time range on the given weekdays.",
+        args: {
+          ...drive,
+          weekdays: ph.list(ph.String({ required: true }), { required: true }),
+          startMinutes: ph.Int({ required: true }),
+          endMinutes: ph.Int({ required: true }),
+        },
+        type: calendarType,
+        resolve: async ({ args, request, subgraph }) => {
+          const loaded = await subgraph.loadCalendar(request, args);
+          assertMemberAction(loaded.member, "manageSettings");
+          const stamp = Date.now().toString(36);
+          return subgraph.writeCalendar(request, loaded, [
+            ...loaded.state.availability
+              .filter((rule) => rule.kind === "WORK")
+              .map((rule) =>
+                Calendar.actions.removeAvailability({ id: rule.id }),
+              ),
+            ...[...new Set(args.weekdays)].map((weekday) =>
+              Calendar.actions.addAvailability({
+                id: `work-${weekday.toLowerCase()}-${stamp}`,
+                weekday: oneOf(weekday, WEEKDAYS, "weekday"),
+                startMinutes: args.startMinutes,
+                endMinutes: args.endMinutes,
+                kind: "WORK",
+              }),
+            ),
+          ]);
+        },
+      }),
+      schema.mutation("calendarSetMemberRole", {
+        args: {
+          ...drive,
+          memberId: ph.String({ required: true }),
+          role: ph.String({ required: true }),
+        },
+        type: calendarType,
+        resolve: async ({ args, request, subgraph }) => {
+          const loaded = await subgraph.loadCalendar(request, args);
+          assertMemberAction(loaded.member, "manageMembers");
+          const role = oneOf(args.role, ROLES, "role");
+          const target = findMember(loaded.state, args.memberId);
+          if (
+            loaded.member.role !== "OWNER" &&
+            (role === "OWNER" || target?.role === "OWNER")
+          ) {
+            throw new ForbiddenError("to change who owns this calendar");
+          }
+          return subgraph.writeCalendar(request, loaded, [
+            Calendar.actions.setMemberRole({ id: args.memberId, role }),
+          ]);
+        },
+      }),
+      schema.mutation("calendarRemoveMember", {
+        args: { ...drive, memberId: ph.String({ required: true }) },
+        type: calendarType,
+        resolve: async ({ args, request, subgraph }) => {
+          const loaded = await subgraph.loadCalendar(request, args);
+          assertMemberAction(loaded.member, "manageMembers");
+          const target = findMember(loaded.state, args.memberId);
+          if (loaded.member.role !== "OWNER" && target?.role === "OWNER") {
+            throw new ForbiddenError("to remove an owner of this calendar");
+          }
+          return subgraph.writeCalendar(request, loaded, [
+            Calendar.actions.removeMember({ id: args.memberId }),
+          ]);
+        },
+      }),
+      schema.mutation("calendarCreateEvent", {
+        description:
+          "Creates an event. Its conference is ROOM (its own meeting room, the default), LINK (conferenceUrl) or NONE.",
+        args: {
+          ...driveItem,
+          ...eventFields,
+          title: ph.String({ required: true }),
+          startAt: ph.String({ required: true }),
+          endAt: ph.String({ required: true }),
+          allDay: ph.Boolean({ required: true }),
+        },
+        type: calendarType,
+        resolve: async ({ args, request, subgraph }) => {
+          const loaded = await subgraph.loadCalendar(request, args);
+          assertMemberAction(loaded.member, "createEvent");
+          const conference = oneOf(
+            args.conference ?? "ROOM",
+            CONFERENCES,
+            "conference",
+          );
+          const attendees = subgraph.attendees(
+            loaded,
+            [...new Set([loaded.actor, ...(args.attendeeIds ?? [])])],
+            args.guestEmails ?? [],
+            // Whoever creates an event attends it.
+            [{ id: loaded.actor, name: "", email: null, response: "YES" }],
+          );
+          const at = nowIso();
+          const event = {
+            id: args.id,
+            title: args.title,
+            description: args.description ?? null,
+            location: args.location ?? null,
+            startAt: iso(args.startAt, "startAt"),
+            endAt: iso(args.endAt, "endAt"),
+            allDay: args.allDay,
+            timezone: args.timezone ?? loaded.state.timezone,
+            createdBy: loaded.actor,
+            conference,
+            conferenceUrl: args.conferenceUrl ?? null,
+            color: args.color ?? null,
+            attendees,
+            recurrence: args.recurrence
+              ? oneOf(args.recurrence, RECURRENCES, "recurrence")
+              : null,
+            recurrenceUntil: args.recurrenceUntil
+              ? iso(args.recurrenceUntil, "recurrenceUntil")
+              : null,
+            updatedAt: at,
+            allowOverlap: args.allowOverlap ?? true,
+          };
+          const saved = await subgraph.writeCalendar(
+            request,
+            loaded,
+            [
+              Calendar.actions.createEvent(event),
+              ...(args.reminderMinutes == null
+                ? []
+                : [
+                    Calendar.actions.setReminder({
+                      eventId: args.id,
+                      minutesBefore: args.reminderMinutes,
+                      updatedAt: at,
+                    }),
+                  ]),
+            ],
+            "EVENT_CREATED",
+          );
+          if (conference !== "ROOM") return saved;
+          // The room comes second, so a rejected event leaves no room behind.
+          return subgraph.attachRoom(
+            request,
+            loaded,
+            args.id,
+            args.title,
+            loaded.actor,
+          );
+        },
+      }),
+      schema.mutation("calendarUpdateEvent", {
+        description:
+          "Changes the fields that are given. A field that is null is cleared.",
+        args: {
+          ...driveItem,
+          ...eventFields,
+          title: ph.String(),
+          startAt: ph.String(),
+          endAt: ph.String(),
+          allDay: ph.Boolean(),
+        },
+        type: calendarType,
+        resolve: async ({ args, request, subgraph }) => {
+          const loaded = await subgraph.loadCalendar(request, args);
+          const event = subgraph.eventOf(loaded, args.id);
+          assertCanEditEvent(loaded.member, event);
+          const changesGuests =
+            args.attendeeIds !== undefined || args.guestEmails !== undefined;
+          const conference =
+            args.conference == null
+              ? undefined
+              : oneOf(args.conference, CONFERENCES, "conference");
+          const at = nowIso();
+          const saved = await subgraph.writeCalendar(
+            request,
+            loaded,
+            [
+              Calendar.actions.updateEvent({
+                id: args.id,
+                ...(args.title == null ? {} : { title: args.title }),
+                ...(args.description === undefined
+                  ? {}
+                  : { description: args.description }),
+                ...(args.location === undefined
+                  ? {}
+                  : { location: args.location }),
+                ...(args.startAt == null
+                  ? {}
+                  : { startAt: iso(args.startAt, "startAt") }),
+                ...(args.endAt == null
+                  ? {}
+                  : { endAt: iso(args.endAt, "endAt") }),
+                ...(args.allDay == null ? {} : { allDay: args.allDay }),
+                ...(args.timezone == null ? {} : { timezone: args.timezone }),
+                ...(conference === undefined ? {} : { conference }),
+                ...(args.conferenceUrl === undefined
+                  ? {}
+                  : { conferenceUrl: args.conferenceUrl }),
+                ...(args.color === undefined ? {} : { color: args.color }),
+                ...(args.recurrence === undefined
+                  ? {}
+                  : {
+                      recurrence: args.recurrence
+                        ? oneOf(args.recurrence, RECURRENCES, "recurrence")
+                        : null,
+                    }),
+                ...(args.recurrenceUntil === undefined
+                  ? {}
+                  : {
+                      recurrenceUntil: args.recurrenceUntil
+                        ? iso(args.recurrenceUntil, "recurrenceUntil")
+                        : null,
+                    }),
+                ...(changesGuests
+                  ? {
+                      attendees: subgraph.attendees(
+                        loaded,
+                        args.attendeeIds ?? [],
+                        args.guestEmails ?? [],
+                        event.attendees,
+                      ),
+                    }
+                  : {}),
+                updatedAt: at,
+                allowOverlap: args.allowOverlap ?? true,
+              }),
+              ...(args.reminderMinutes === undefined
+                ? []
+                : [
+                    Calendar.actions.setReminder({
+                      eventId: args.id,
+                      minutesBefore: args.reminderMinutes,
+                      updatedAt: at,
+                    }),
+                  ]),
+            ],
+            "EVENT_UPDATED",
+          );
+          if ((conference ?? event.conference) !== "ROOM" || event.roomId)
+            return saved;
+          return subgraph.attachRoom(
+            request,
+            loaded,
+            args.id,
+            args.title ?? event.title,
+            event.createdBy,
+          );
+        },
+      }),
+      schema.mutation("calendarCancelEvent", {
+        args: driveItem,
+        type: calendarType,
+        resolve: async ({ args, request, subgraph }) => {
+          const loaded = await subgraph.loadCalendar(request, args);
+          assertCanEditEvent(loaded.member, subgraph.eventOf(loaded, args.id));
+          return subgraph.writeCalendar(
+            request,
+            loaded,
+            [
+              Calendar.actions.setEventStatus({
+                id: args.id,
+                status: "CANCELLED",
+                updatedAt: nowIso(),
+              }),
+            ],
+            "EVENT_STATUS",
+          );
+        },
+      }),
+      schema.mutation("calendarRemoveEvent", {
+        args: driveItem,
+        type: calendarType,
+        resolve: async ({ args, request, subgraph }) => {
+          const loaded = await subgraph.loadCalendar(request, args);
+          assertCanEditEvent(loaded.member, subgraph.eventOf(loaded, args.id));
+          return subgraph.writeCalendar(
+            request,
+            loaded,
+            [Calendar.actions.removeEvent({ id: args.id })],
+            "EVENT_STATUS",
+          );
+        },
+      }),
+      schema.mutation("calendarRsvp", {
+        description: "Answers an invitation with YES, NO or MAYBE.",
+        args: { ...driveItem, response: ph.String({ required: true }) },
+        type: calendarType,
+        resolve: async ({ args, request, subgraph }) => {
+          const loaded = await subgraph.loadCalendar(request, args);
+          assertMemberAction(loaded.member, "rsvp");
+          return subgraph.writeCalendar(
+            request,
+            loaded,
+            [
+              Calendar.actions.rsvp({
+                id: args.id,
+                attendeeId: loaded.actor,
+                response: oneOf(args.response, RESPONSES, "response"),
+                updatedAt: nowIso(),
+              }),
+            ],
+            "EVENT_UPDATED",
+          );
+        },
+      }),
+      schema.mutation("calendarStartInstantRoom", {
+        description: "Creates a meeting room right now, without an event.",
+        args: { ...drive, title: ph.String() },
+        type: roomType,
+        resolve: async ({ args, request, subgraph }) => {
+          const loaded = await subgraph.loadCalendar(request, args);
+          assertMemberAction(loaded.member, "createEvent");
+          const roomId = await subgraph.createRoom(request, loaded, {
+            title: args.title?.trim() || `${loaded.member.name}'s meeting`,
+            eventId: null,
+            hostId: loaded.actor,
+          });
+          const created = await subgraph.loadRoom(request, {
+            roomId,
+            actorId: args.actorId,
+          });
+          return roomDto(roomId, created.room);
+        },
+      }),
+      schema.query("calendarRoom", {
+        description:
+          "Reads a meeting room. Its members are the people in the call right now.",
+        args: room,
+        type: roomType,
+        resolve: async ({ args, request, subgraph }) => {
+          const loaded = await subgraph.loadRoom(request, args, false);
+          const present = await idsInCall(loaded.roomId);
+          if (!present) return roomDto(loaded.roomId, loaded.room);
+          return roomDto(loaded.roomId, {
+            ...loaded.room,
+            members: loaded.room.members.filter((member) =>
+              present.has(member.id),
+            ),
+            raisedHands: loaded.room.raisedHands.filter((id) =>
+              present.has(id),
+            ),
+          });
+        },
+      }),
+      schema.mutation("calendarJoinRoom", {
+        description:
+          "Adds the caller to a room, and starts the room again when it had ended. A locked room refuses newcomers.",
+        args: { ...room, name: ph.String({ required: true }) },
+        type: roomType,
+        resolve: async ({ args, request, subgraph }) => {
+          const loaded = await subgraph.loadRoom(request, args);
+          if (!loaded.member && !loaded.room.allowGuests && !loaded.isHost) {
+            throw new ForbiddenError(
+              "to join: this meeting is for calendar members only",
+            );
+          }
+          const inside = loaded.room.members.some(
+            (item) => item.id === loaded.actor,
+          );
+          if (inside && !loaded.room.endedAt)
+            return roomDto(loaded.roomId, loaded.room);
+          const at = nowIso();
+          const unlock = loaded.room.locked && loaded.isHost;
+          return subgraph.writeRoom(request, loaded, [
+            ...(loaded.room.endedAt
+              ? [
+                  MeetingRoom.actions.startRoom({
+                    startedBy: loaded.actor,
+                    startedAt: at,
+                  }),
+                ]
+              : []),
+            // The host always gets in, and the room stays locked for the others.
+            ...(unlock
+              ? [MeetingRoom.actions.updateRoom({ locked: false })]
+              : []),
+            MeetingRoom.actions.joinRoom({
+              id: loaded.actor,
+              name: loaded.member?.name ?? (args.name.trim() || "Guest"),
+              role: loaded.isHost
+                ? "HOST"
+                : loaded.member
+                  ? "PARTICIPANT"
+                  : "GUEST",
+              canVideo: true,
+              canScreen: true,
+              canRecord: false,
+              joinedAt: at,
+            }),
+            ...(unlock
+              ? [MeetingRoom.actions.updateRoom({ locked: true })]
+              : []),
+          ]);
+        },
+      }),
+      schema.mutation("calendarLeaveRoom", {
+        args: room,
+        type: roomType,
+        resolve: async ({ args, request, subgraph }) => {
+          const loaded = await subgraph.loadRoom(request, args);
+          if (!loaded.room.members.some((item) => item.id === loaded.actor)) {
+            return roomDto(loaded.roomId, loaded.room);
+          }
+          return subgraph.writeRoom(request, loaded, [
+            MeetingRoom.actions.leaveRoom({ id: loaded.actor }),
+          ]);
+        },
+      }),
+      schema.mutation("calendarRemoveFromRoom", {
+        description: "Takes somebody out of the call. For hosts.",
+        args: { ...room, participantId: ph.String({ required: true }) },
+        type: roomType,
+        resolve: async ({ args, request, subgraph }) => {
+          const loaded = await subgraph.loadRoom(request, args);
+          subgraph.assertHost(loaded);
+          const updated = await subgraph.writeRoom(request, loaded, [
+            MeetingRoom.actions.leaveRoom({ id: args.participantId }),
+          ]);
+          await removeFromCall(loaded.roomId, args.participantId);
+          return updated;
+        },
+      }),
+      schema.mutation("calendarEndRoom", {
+        description: "Ends the call for everyone. For hosts.",
+        args: room,
+        type: roomType,
+        resolve: async ({ args, request, subgraph }) => {
+          const loaded = await subgraph.loadRoom(request, args);
+          subgraph.assertHost(loaded);
+          const updated = await subgraph.writeRoom(request, loaded, [
+            MeetingRoom.actions.endRoom({ endedAt: nowIso() }),
+          ]);
+          await endCall(loaded.roomId);
+          return updated;
+        },
+      }),
+      schema.mutation("calendarUpdateRoomSettings", {
+        description:
+          "Locks the room or opens it to people outside the calendar. For hosts.",
+        args: { ...room, locked: ph.Boolean(), allowGuests: ph.Boolean() },
+        type: roomType,
+        resolve: async ({ args, request, subgraph }) => {
+          const loaded = await subgraph.loadRoom(request, args);
+          subgraph.assertHost(loaded);
+          return subgraph.writeRoom(request, loaded, [
+            MeetingRoom.actions.updateRoom({
+              ...(args.locked == null ? {} : { locked: args.locked }),
+              ...(args.allowGuests == null
+                ? {}
+                : { allowGuests: args.allowGuests }),
+            }),
+          ]);
+        },
+      }),
+      schema.mutation("calendarSendRoomChat", {
+        args: { ...room, text: ph.String({ required: true }) },
+        type: roomType,
+        resolve: async ({ args, request, subgraph }) => {
+          const loaded = await subgraph.loadRoom(request, args);
+          const author = subgraph.participantOf(loaded);
+          return subgraph.writeRoom(request, loaded, [
+            MeetingRoom.actions.addChatLine({
+              id: crypto.randomUUID(),
+              authorId: author.id,
+              authorName: author.name,
+              text: args.text,
+              at: nowIso(),
+            }),
+          ]);
+        },
+      }),
+      schema.mutation("calendarSetHand", {
+        description:
+          "Raises or lowers the caller's hand. A host can lower anyone's.",
+        args: {
+          ...room,
+          raised: ph.Boolean({ required: true }),
+          participantId: ph.String(),
+        },
+        type: roomType,
+        resolve: async ({ args, request, subgraph }) => {
+          const loaded = await subgraph.loadRoom(request, args);
+          const id = args.participantId ?? loaded.actor;
+          if (id !== loaded.actor) {
+            subgraph.assertHost(loaded);
+            if (args.raised)
+              throw badInput("You can only raise your own hand.");
+          } else subgraph.participantOf(loaded);
+          return subgraph.writeRoom(request, loaded, [
+            args.raised
+              ? MeetingRoom.actions.raiseHand({ id })
+              : MeetingRoom.actions.lowerHand({ id }),
+          ]);
+        },
+      }),
+      schema.mutation("calendarVoicePass", {
+        description:
+          "Signs a short-lived LiveKit pass for somebody in the room. Needs LIVEKIT_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET.",
+        args: room,
+        type: ph.ref(CalendarVoicePass, { required: true }),
+        resolve: async ({ args, request, subgraph }) => {
+          const { url, apiKey, apiSecret } = liveKitConfig();
+          if (!url || !apiKey || !apiSecret) {
+            throw new GraphQLError(
+              "Video calls aren't set up on this Switchboard.",
+              {
+                extensions: { code: "LIVE_NOT_CONFIGURED" },
+              },
+            );
+          }
+          const loaded = await subgraph.loadRoom(request, args);
+          const participant = subgraph.participantOf(loaded);
+          const canTalk = participant.canVideo || participant.canScreen;
+          return {
+            url,
+            token: signLiveKitToken({
+              apiKey,
+              apiSecret,
+              identity: participant.id,
+              name: participant.name,
+              room: loaded.roomId,
+              canPublish: canTalk,
+              expiresInSeconds: PASS_SECONDS,
+            }),
+            roomId: loaded.roomId,
+            canTalk,
+            expiresInSeconds: PASS_SECONDS,
+          };
+        },
+      }),
+      schema.subscription("calendarEvents", {
+        description:
+          "Says when a drive's calendar or one of its meeting rooms changed.",
+        args: { driveId: ph.String({ required: true }) },
+        type: ph.ref(CalendarEventLine, { required: true }),
+        subscribe: async ({ args, request, subgraph }) =>
+          lines(
+            subscribe(await subgraph.driveId(request, args.driveId, false)),
+          ),
+      }),
+    ];
+  }
+
+  private participantOf(loaded: LoadedRoom): RoomState["members"][number] {
+    const participant = loaded.room.members.find(
+      (item) => item.id === loaded.actor,
+    );
+    if (!participant || loaded.room.endedAt) {
+      throw new GraphQLError("Join the meeting first.", {
+        extensions: { code: "NOT_IN_ROOM" },
+      });
+    }
+    return participant;
+  }
+
+  /** Gives an event its room, once, and returns the calendar with it. */
+  private attachRoom(
+    request: Context,
+    loaded: LoadedCalendar,
+    eventId: string,
+    title: string,
+    hostId: string,
+  ) {
+    return withLock(`room:${loaded.calendarId}:${eventId}`, async () => {
+      const calendar = await this.findCalendar(request, loaded.driveId);
+      const current = calendar?.state.global.events.find(
+        (event) => event.id === eventId,
+      );
+      if (calendar && current?.roomId) {
+        return snapshot(
+          loaded.driveId,
+          loaded.calendarId,
+          calendar.state.global,
+        );
+      }
+      const roomId = await this.createRoom(request, loaded, {
+        title,
+        eventId,
+        hostId,
+      });
+      return this.writeCalendar(
+        request,
+        loaded,
+        [
+          Calendar.actions.updateEvent({
+            id: eventId,
+            roomId,
+            updatedAt: nowIso(),
+            allowOverlap: true,
+          }),
+        ],
+        "EVENT_UPDATED",
+      );
+    });
+  }
+}
