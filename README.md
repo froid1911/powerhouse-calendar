@@ -1,6 +1,64 @@
-# Power Chat
+# Calendar
 
-A Discord-style chat app on Powerhouse whose history scales to millions of messages. See [docs/power-chat.md](docs/power-chat.md) for how to run and demo it, and how it's built.
+A shared team calendar for Powerhouse drives: day, week, month and agenda views, invitations, repeating events, and video meetings in the app.
+
+## What it does
+
+- **Plan**: drag in the week to create an event, drag an event to move it, pull its lower edge to change its length. Events can repeat, last all day, and have a colour and a reminder.
+- **Invite**: add members by name, or anyone by email address. The dialog shows who is busy at that time. Members answer with yes, no or maybe.
+- **Meet**: each event has its own room with camera, microphone, screen sharing, chat, reactions and raised hands. Hosts can lock the room, remove somebody, or end the call for everyone. **Meet now** opens a room without an event.
+- **Use another call**: an event can hold a Google Meet, Zoom or Teams link instead of a room.
+
+## Use it
+
+1. Create a drive with the **Calendar** app on a Switchboard that has this package installed.
+2. Open the drive and enter your name. The first person owns the calendar. Everyone after that joins as a member.
+3. To let somebody into a call, copy its link from the event or from **Meeting details**. They need access to the drive.
+
+## Install the package
+
+```bash
+ph install @froid1911/powerhouse-calendar
+```
+
+Install it on the Switchboard as well as in Connect: the calendar's API runs on Switchboard.
+
+## Set up video calls
+
+Calls need a [LiveKit](https://docs.livekit.io) server, your own or LiveKit Cloud. Set these variables on Switchboard and restart it:
+
+| Variable                    | Value                                                                                                           |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `LIVEKIT_URL`               | The server's URL, such as `wss://meet.example.com`. Browsers connect to it, so it has to be public and use TLS. |
+| `LIVEKIT_API_KEY`           | Its API key.                                                                                                    |
+| `LIVEKIT_API_SECRET`        | Its API secret. It stays on Switchboard.                                                                        |
+| `CALENDAR_DEFAULT_TIMEZONE` | Optional. The timezone of a new calendar when the browser sends none.                                           |
+
+Switchboard signs a pass for each person who joins, valid for five minutes. Without LiveKit, the calendar works and **Meet now** is off.
+
+For development, copy `.env.example` to `.env` and run `npm run livekit`, which starts LiveKit in Docker with the keys of that file.
+
+## Limits
+
+- The calendar sends no email. For guests outside the calendar it opens a draft in your mail program and offers a calendar file (`.ics`).
+- It doesn't create Google Meet links or sync with Google Calendar. Paste a link into the event instead.
+- Reminders appear while the calendar is open in a browser tab.
+- A change to a repeating event applies to all its repeats.
+- Calls aren't recorded.
+- On a Switchboard without authentication, people are who they say they are. Turn on `AUTH_ENABLED` and `DOCUMENT_PERMISSIONS_ENABLED` before you put one on the internet.
+- Live updates reach the clients of one Switchboard process. With several replicas, the others catch up within a minute.
+
+## What is in the package
+
+| Module                  | Holds                                                                                    |
+| ----------------------- | ---------------------------------------------------------------------------------------- |
+| `calendar/calendar`     | Document model: settings, members, working hours, events, answers and reminders.         |
+| `calendar/meeting-room` | Document model: a room's people, chat, raised hands, lock, and start and end.            |
+| `calendar-api`          | Subgraph: every read and write of the app, with its role checks, and the LiveKit passes. |
+| `calendar-index`        | Processor: tables of calendars, events and rooms.                                        |
+| `calendar`              | Drive app. The editors of both document types open the same views.                       |
+
+If the app looks for the API in the wrong place, set `localStorage["calendar:graphql"]` to the Switchboard's GraphQL URL, such as `https://switchboard.example.com/graphql`.
 
 ## Powerhouse project
 
