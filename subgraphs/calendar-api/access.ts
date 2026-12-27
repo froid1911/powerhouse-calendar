@@ -1,4 +1,5 @@
 import { ForbiddenError, type Context } from "@powerhousedao/reactor-api";
+import { findById, sameId } from "../../lib/address.js";
 import { can, type CalendarRole, type RoleAction } from "../../lib/schedule.js";
 
 export type Member = { id: string; name: string; role: CalendarRole };
@@ -7,7 +8,7 @@ export function findMember<T extends Member>(
   state: { members: readonly T[] },
   actorId: string,
 ): T | null {
-  return state.members.find((member) => member.id === actorId) ?? null;
+  return findById(state.members, actorId);
 }
 
 const DENIED: Record<RoleAction, string> = {
@@ -38,7 +39,11 @@ export function assertCanEditEvent(
   event: { createdBy: string },
 ): asserts member is Member {
   if (member && can(member.role, "editAnyEvent", false)) return;
-  assertMemberAction(member, "editOwnEvent", event.createdBy === member?.id);
+  assertMemberAction(
+    member,
+    "editOwnEvent",
+    sameId(event.createdBy, member?.id),
+  );
 }
 
 /**

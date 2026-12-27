@@ -128,6 +128,12 @@ export const CalendarSnapshot = ph.object("CalendarSnapshotDto", {
     events: ph.list(ph.ref(CalendarEvent, { required: true }), {
       required: true,
     }),
+    /**
+     * What adding or removing a member did to their access to the drive.
+     * Added: GIVEN, HAD, NEEDS_ACCESS or OPEN. Removed: TAKEN, KEEPS_ACCESS,
+     * MANAGES_DRIVE or OPEN. Null for everything else.
+     */
+    access: ph.String(),
   },
 });
 

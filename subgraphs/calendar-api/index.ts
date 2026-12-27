@@ -17,6 +17,7 @@ import { ph, type DocumentOf } from "document-model";
 import { GraphQLError } from "graphql";
 import { Calendar } from "../../document-models/calendar/index.js";
 import { MeetingRoom } from "../../document-models/meeting-room/index.js";
+import { isWallet, sameId, storedId } from "../../lib/address.js";
 import { driveIconToSet } from "../../lib/app-icon.js";
 import {
   actorId,
@@ -27,6 +28,13 @@ import {
 } from "./access.js";
 import { publish, subscribe } from "./bus.js";
 import type { CalendarBusEvent, CalendarBusKind } from "./bus.js";
+import {
+  giveAccess,
+  takeAccess,
+  type DriveAccess,
+  type GivenAccess,
+  type TakenAccess,
+} from "./drive-access.js";
 import {
   endCall,
   idsInCall,
@@ -146,7 +154,12 @@ function eventDto(event: CalendarState["events"][number]) {
   };
 }
 
-function snapshot(driveId: string, calendarId: string, state: CalendarState) {
+function snapshot(
+  driveId: string,
+  calendarId: string,
+  state: CalendarState,
+  access: GivenAccess | TakenAccess | null = null,
+) {
   return {
     driveId,
     calendarId,
@@ -161,6 +174,7 @@ function snapshot(driveId: string, calendarId: string, state: CalendarState) {
     })),
     availability: state.availability.map((rule) => ({ ...rule })),
     events: state.events.map(eventDto),
+    access,
   };
 }
 
@@ -208,6 +222,7 @@ type LoadedCalendar = {
   driveId: string;
   calendarId: string;
   state: CalendarState;
+  /** The caller's id, as the calendar has it when they are a member. */
   actor: string;
   member: CalendarState["members"][number] | null;
 };
@@ -273,12 +288,25 @@ export class CalendarApiSubgraph extends Subgraph {
     }
     const state = calendar.state.global;
     const actor = this.actor(request, args.actorId);
+    const member = findMember(state, actor);
     return {
       driveId,
       calendarId: calendar.header.id,
       state,
-      actor,
-      member: findMember(state, actor),
+      actor: member?.id ?? actor,
+      member,
+    };
+  }
+
+  private async driveAccess(
+    request: Context,
+    loaded: LoadedCalendar,
+  ): Promise<DriveAccess> {
+    return {
+      authorization: this.authorizationService,
+      grants: this.documentPermissionService ?? null,
+      driveId: await this.resolveCanonicalDocumentId(loaded.driveId, request),
+      caller: request.user?.address,
     };
   }
 
@@ -372,7 +400,7 @@ export class CalendarApiSubgraph extends Subgraph {
           defaultDurationMinutes: 30,
         }),
         Calendar.actions.addMember({
-          id: actor,
+          id: storedId(actor),
           name: args.yourName?.trim() || "Owner",
           email: args.email ?? null,
           role: "OWNER",
@@ -434,16 +462,17 @@ export class CalendarApiSubgraph extends Subgraph {
       });
     }
     const room = document.state.global;
-    const actor = this.actor(request, args.actorId);
+    const caller = this.actor(request, args.actorId);
     const parents = await request.clients.read.getIncomingRelationships(
       document.header.id,
       "child",
     );
     const driveId = parents.results[0]?.header.id ?? "";
     const calendar = driveId ? await this.findCalendar(request, driveId) : null;
-    const member = calendar ? findMember(calendar.state.global, actor) : null;
+    const member = calendar ? findMember(calendar.state.global, caller) : null;
+    const actor = member?.id ?? caller;
     const isHost =
-      room.hostId === actor ||
+      sameId(room.hostId, actor) ||
       member?.role === "OWNER" ||
       member?.role === "ADMIN";
     return { roomId: document.header.id, driveId, room, actor, member, isHost };
@@ -479,15 +508,17 @@ export class CalendarApiSubgraph extends Subgraph {
     before: CalendarState["events"][number]["attendees"],
   ): Attendee[] {
     const responseOf = (id: string) =>
-      before.find((attendee) => attendee.id === id)?.response ?? null;
+      before.find((attendee) => sameId(attendee.id, id))?.response ?? null;
     const list: Attendee[] = [];
-    const addMember = (member: CalendarState["members"][number]) =>
+    const addMember = (member: CalendarState["members"][number]) => {
+      if (list.some((attendee) => attendee.id === member.id)) return;
       list.push({
         id: member.id,
         name: member.name,
         email: member.email ?? null,
         response: responseOf(member.id),
       });
+    };
     for (const id of memberIds) {
       const member = findMember(loaded.state, id);
       if (member) addMember(member);
@@ -593,7 +624,7 @@ export class CalendarApiSubgraph extends Subgraph {
             return snapshot(loaded.driveId, loaded.calendarId, loaded.state);
           return subgraph.writeCalendar(request, loaded, [
             Calendar.actions.addMember({
-              id: loaded.actor,
+              id: storedId(loaded.actor),
               name: args.yourName,
               email: args.email ?? null,
               role: "MEMBER",
@@ -695,23 +726,93 @@ export class CalendarApiSubgraph extends Subgraph {
             throw new ForbiddenError("to change who owns this calendar");
           }
           return subgraph.writeCalendar(request, loaded, [
-            Calendar.actions.setMemberRole({ id: args.memberId, role }),
+            Calendar.actions.setMemberRole({
+              id: target?.id ?? args.memberId,
+              role,
+            }),
           ]);
         },
       }),
+      schema.mutation("calendarAddMember", {
+        description:
+          "Adds somebody by wallet address, and gives them access to the drive when the caller may do that.",
+        args: {
+          ...drive,
+          address: ph.String({ required: true }),
+          name: ph.String({ required: true }),
+          role: ph.String(),
+        },
+        type: calendarType,
+        resolve: async ({ args, request, subgraph }) => {
+          const loaded = await subgraph.loadCalendar(request, args);
+          assertMemberAction(loaded.member, "manageMembers");
+          const role = oneOf(args.role ?? "MEMBER", ROLES, "role");
+          if (role === "OWNER" && loaded.member.role !== "OWNER") {
+            throw new ForbiddenError("to add an owner to this calendar");
+          }
+          const address = args.address.trim();
+          if (!isWallet(address)) {
+            throw badInput(
+              "A wallet address is 0x and then 40 letters and digits.",
+            );
+          }
+          const access = await subgraph.driveAccess(request, loaded);
+          const existing = findMember(loaded.state, address);
+          if (existing) {
+            // Somebody who couldn't give access may have added them before.
+            const given = await giveAccess(access, existing.id);
+            if (given !== "GIVEN")
+              throw badInput(`${existing.name} is already a member.`);
+            return snapshot(
+              loaded.driveId,
+              loaded.calendarId,
+              loaded.state,
+              given,
+            );
+          }
+          const id = storedId(address);
+          const saved = await subgraph.writeCalendar(request, loaded, [
+            Calendar.actions.addMember({
+              id,
+              name: args.name,
+              role,
+              joinedAt: nowIso(),
+            }),
+          ]);
+          // The member comes first, so a rejected one gets no access.
+          return { ...saved, access: await giveAccess(access, id) };
+        },
+      }),
       schema.mutation("calendarRemoveMember", {
+        description:
+          "Removes a member, and takes back their access to the drive when the caller may do that.",
         args: { ...drive, memberId: ph.String({ required: true }) },
         type: calendarType,
         resolve: async ({ args, request, subgraph }) => {
           const loaded = await subgraph.loadCalendar(request, args);
           assertMemberAction(loaded.member, "manageMembers");
           const target = findMember(loaded.state, args.memberId);
-          if (loaded.member.role !== "OWNER" && target?.role === "OWNER") {
+          if (!target) throw badInput("This person isn't a member any more.");
+          if (target.id === loaded.member.id)
+            throw badInput("You can't remove yourself.");
+          if (loaded.member.role !== "OWNER" && target.role === "OWNER") {
             throw new ForbiddenError("to remove an owner of this calendar");
           }
-          return subgraph.writeCalendar(request, loaded, [
-            Calendar.actions.removeMember({ id: args.memberId }),
+          // The same person listed twice loses the entry and keeps the access.
+          const listedTwice = loaded.state.members.some(
+            (member) => member !== target && sameId(member.id, target.id),
+          );
+          // The access goes first: if that fails, they are still on the list to try again.
+          const access = listedTwice
+            ? null
+            : await takeAccess(
+                await subgraph.driveAccess(request, loaded),
+                target.id,
+              );
+          const saved = await subgraph.writeCalendar(request, loaded, [
+            Calendar.actions.removeMember({ id: target.id }),
           ]);
+          return { ...saved, access };
         },
       }),
       schema.mutation("calendarCreateEvent", {

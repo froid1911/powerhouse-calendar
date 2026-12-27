@@ -13,7 +13,8 @@ A shared team calendar for Powerhouse drives: day, week, month and agenda views,
 
 1. Create a drive with the **Calendar** app on a Switchboard that has this package installed.
 2. Open the drive and enter your name. The first person owns the calendar. Everyone after that joins as a member.
-3. To let somebody into a call, copy its link from the event or from **Meeting details**. They need access to the drive.
+3. To add somebody yourself, open **Settings** and press **Add member**. Owners and admins can: enter the person's wallet address, a name and a role. If you also manage the drive, they get access to it at once, and removing them takes it back. Otherwise somebody who manages the drive has to do that, and can give the access by adding the same person again.
+4. To let somebody into a call, copy its link from the event or from **Meeting details**. They need access to the drive.
 
 ## Install the package
 

@@ -6,6 +6,7 @@ import {
   useSelectedDriveSafe,
 } from "@powerhousedao/reactor-browser";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { findById } from "../../../lib/address.js";
 import {
   CalendarApi,
   CalendarApiError,
@@ -23,15 +24,17 @@ export type Calendar = {
   api: CalendarApi | null;
   snapshot: CalendarSnapshot | null;
   features: CalendarFeatures | null;
+  /** The reader. Their id is the one the calendar has, when they are a member. */
   identity: Identity;
   /** The reader's membership, or null while they only look at the calendar. */
   me: CalendarMember | null;
   driveName: string;
   status: "loading" | "ready" | "empty" | "error";
   error: string | null;
-  /** Runs a change and shows its result. Reports a failure and returns false. */
+  /** Runs a change and shows its result. Reports a failure, in a toast unless `onError` takes it, and returns false. */
   run: (
     change: (api: CalendarApi) => Promise<CalendarSnapshot>,
+    onError?: (message: string) => void,
   ) => Promise<boolean>;
   reload: () => void;
   notify: (message: string, type?: "success" | "error" | "info") => void;
@@ -125,14 +128,15 @@ export function useCalendar(): Calendar {
   );
 
   const run = useCallback<Calendar["run"]>(
-    async (change) => {
+    async (change, onError) => {
       if (!api) return false;
       try {
         setSnapshot(await change(api));
         setStatus("ready");
         return true;
       } catch (cause) {
-        notify(messageOf(cause), "error");
+        if (onError) onError(messageOf(cause));
+        else notify(messageOf(cause), "error");
         return false;
       }
     },
@@ -151,12 +155,14 @@ export function useCalendar(): Calendar {
     [drive, navigation],
   );
 
+  const me = snapshot ? findById(snapshot.members, identity.id) : null;
+
   return {
     api,
     snapshot,
     features,
-    identity,
-    me: snapshot?.members.find((member) => member.id === identity.id) ?? null,
+    identity: me ? { ...identity, id: me.id } : identity,
+    me,
     driveName: drive ? getDriveName(drive) : "Calendar",
     status: base ? status : "error",
     error: base ? error : "This drive isn't on a Switchboard.",

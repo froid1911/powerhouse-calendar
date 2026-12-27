@@ -21,6 +21,7 @@ import {
 import { messageOf, useCalendar } from "../lib/use-calendar.js";
 import { useDriveIcon } from "../lib/use-drive-icon.js";
 import { useReminders } from "../lib/use-reminders.js";
+import { sameId } from "../../../lib/address.js";
 import { can } from "../../../lib/schedule.js";
 import { Agenda } from "./Agenda.js";
 import { EventCard } from "./EventCard.js";
@@ -103,7 +104,7 @@ export function CalendarApp() {
   const canEdit = (entry: Entry) =>
     me
       ? can(me.role, "editAnyEvent", false) ||
-        can(me.role, "editOwnEvent", entry.event.createdBy === me.id)
+        can(me.role, "editOwnEvent", sameId(entry.event.createdBy, me.id))
       : false;
 
   function chooseView(next: ScheduleView) {

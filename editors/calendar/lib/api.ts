@@ -59,6 +59,16 @@ export type CalendarEvent = {
   updatedAt: string;
 };
 
+/** What adding or removing a member did to their access to the drive. */
+export type MemberAccess =
+  | "OPEN"
+  | "HAD"
+  | "GIVEN"
+  | "NEEDS_ACCESS"
+  | "TAKEN"
+  | "KEEPS_ACCESS"
+  | "MANAGES_DRIVE";
+
 export type CalendarSnapshot = {
   driveId: string;
   calendarId: string;
@@ -75,6 +85,8 @@ export type CalendarSnapshot = {
     kind: "WORK" | "BUSY" | "FREE";
   }>;
   events: CalendarEvent[];
+  /** Only on the answer to adding or removing a member. */
+  access?: MemberAccess | null;
 };
 
 export type CalendarFeatures = { live: boolean; checksIdentity: boolean };
@@ -276,13 +288,14 @@ export class CalendarApi {
     field: string,
     types: Record<string, string> = {},
     variables: Variables = {},
+    selection = SNAPSHOT,
   ) {
     return this.mutate<CalendarSnapshot>(
       field,
       { driveId: this.driveId },
       types,
       variables,
-      SNAPSHOT,
+      selection,
     );
   }
 
@@ -388,11 +401,21 @@ export class CalendarApi {
     );
   }
 
+  addMember(args: { address: string; name: string; role: CalendarRole }) {
+    return this.calendar(
+      "calendarAddMember",
+      { address: "String!", name: "String!", role: "String" },
+      args,
+      `${SNAPSHOT} access`,
+    );
+  }
+
   removeMember(memberId: string) {
     return this.calendar(
       "calendarRemoveMember",
       { memberId: "String!" },
       { memberId },
+      `${SNAPSHOT} access`,
     );
   }
 

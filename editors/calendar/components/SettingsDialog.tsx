@@ -1,24 +1,10 @@
 import { useState } from "react";
-import type { CalendarMember, CalendarRole, Weekday } from "../lib/api.js";
+import type { Weekday } from "../lib/api.js";
 import { rememberProfile } from "../lib/identity.js";
 import { WEEK_START, WEEKDAY_NAMES } from "../lib/schedule.js";
 import type { Calendar } from "../lib/use-calendar.js";
-import {
-  Avatar,
-  Button,
-  Dialog,
-  Field,
-  IconButton,
-  Input,
-  Select,
-} from "./ui.js";
-
-const ROLES: Record<CalendarRole, string> = {
-  OWNER: "Owner",
-  ADMIN: "Admin",
-  MEMBER: "Member",
-  GUEST: "Guest",
-};
+import { MembersSection } from "./MembersSection.js";
+import { Button, Dialog, Field, Input, Select } from "./ui.js";
 
 const DURATIONS = [15, 25, 30, 45, 50, 60, 90, 120];
 const TIMEZONES = Intl.supportedValuesOf("timeZone");
@@ -56,7 +42,6 @@ export function SettingsDialog({
   const [to, setTo] = useState(toTime(work[0]?.endMinutes ?? 17 * 60));
   const [myName, setMyName] = useState(me?.name ?? identity.name);
   const [email, setEmail] = useState(me?.email ?? "");
-  const [removing, setRemoving] = useState<CalendarMember | null>(null);
   const [saving, setSaving] = useState(false);
   if (!snapshot) return null;
   const zones = TIMEZONES.includes(timezone)
@@ -224,7 +209,7 @@ export function SettingsDialog({
                 <Input
                   type="time"
                   aria-label="Working hours start"
-                  className="!w-28"
+                  className="!w-34"
                   value={from}
                   onChange={(change) => setFrom(change.target.value)}
                 />
@@ -232,7 +217,7 @@ export function SettingsDialog({
                 <Input
                   type="time"
                   aria-label="Working hours end"
-                  className="!w-28"
+                  className="!w-34"
                   value={to}
                   onChange={(change) => setTo(change.target.value)}
                 />
@@ -240,89 +225,7 @@ export function SettingsDialog({
             </div>
           </div>
         </fieldset>
-        <section>
-          <h3 className="mb-2 font-medium">Members</h3>
-          <ul className="space-y-1">
-            {snapshot.members.map((member) => {
-              const editable =
-                manages &&
-                member.id !== me?.id &&
-                (member.role !== "OWNER" || me?.role === "OWNER");
-              return (
-                <li
-                  key={member.id}
-                  className="flex items-center gap-3 py-1 text-sm"
-                >
-                  <Avatar id={member.id} name={member.name} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate">
-                      {member.name}
-                      {member.id === me?.id && " (you)"}
-                    </span>
-                    {member.email && (
-                      <span className="block truncate text-xs text-(--cal-dim)">
-                        {member.email}
-                      </span>
-                    )}
-                  </span>
-                  {removing?.id === member.id ? (
-                    <>
-                      <Button
-                        variant="danger"
-                        className="h-9 border border-(--cal-line)"
-                        onClick={() => {
-                          setRemoving(null);
-                          void run((api) => api.removeMember(member.id));
-                        }}
-                      >
-                        Remove
-                      </Button>
-                      <Button className="h-9" onClick={() => setRemoving(null)}>
-                        Keep
-                      </Button>
-                    </>
-                  ) : editable ? (
-                    <>
-                      <Select
-                        aria-label={`Role of ${member.name}`}
-                        className="!w-32"
-                        value={member.role}
-                        onChange={(change) =>
-                          void run((api) =>
-                            api.setMemberRole(
-                              member.id,
-                              change.target.value as CalendarRole,
-                            ),
-                          )
-                        }
-                      >
-                        {Object.entries(ROLES)
-                          .filter(
-                            ([role]) =>
-                              role !== "OWNER" || me?.role === "OWNER",
-                          )
-                          .map(([role, label]) => (
-                            <option key={role} value={role}>
-                              {label}
-                            </option>
-                          ))}
-                      </Select>
-                      <IconButton
-                        icon="trash"
-                        label={`Remove ${member.name}`}
-                        onClick={() => setRemoving(member)}
-                      />
-                    </>
-                  ) : (
-                    <span className="text-(--cal-dim)">
-                      {ROLES[member.role]}
-                    </span>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </section>
+        <MembersSection calendar={calendar} />
       </div>
     </Dialog>
   );
