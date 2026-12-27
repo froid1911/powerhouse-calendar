@@ -8,6 +8,7 @@ A shared team calendar for Powerhouse drives: day, week, month and agenda views,
 - **Invite**: add members by name, or anyone by email address. The dialog shows who is busy at that time. Members answer with yes, no or maybe.
 - **Meet**: each event has its own room with camera, microphone, screen sharing, chat, reactions and raised hands. Hosts can lock the room, remove somebody, or end the call for everyone. **Meet now** opens a room without an event.
 - **Use another call**: an event can hold a Google Meet, Zoom or Teams link instead of a room.
+- **Ask a bot**: a bot in Power Chat on the same Switchboard can be connected to the calendar. It tells what is on, who comes and when people are free, and proposes to add, change or cancel a meeting on a card that a person confirms. It has the rights of whoever runs it, and never passes on mail addresses, links of calls or what is said in a meeting.
 
 ## Use it
 

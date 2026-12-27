@@ -26,6 +26,7 @@ import {
   findMember,
   type Member,
 } from "./access.js";
+import { offerAssistant } from "./assistant.js";
 import { publish, subscribe } from "./bus.js";
 import type { CalendarBusEvent, CalendarBusKind } from "./bus.js";
 import {
@@ -238,6 +239,12 @@ type LoadedRoom = {
 
 export class CalendarApiSubgraph extends Subgraph {
   static override readonly subgraphName = "calendar-api";
+
+  /** Bots of other apps find here how to read and change a calendar. */
+  override async onSetup(): Promise<void> {
+    await super.onSetup();
+    offerAssistant();
+  }
 
   private calendarByDriveMap?: Map<string, string>;
 
@@ -911,10 +918,11 @@ export class CalendarApiSubgraph extends Subgraph {
       }),
       schema.mutation("calendarCreateEvent", {
         description:
-          "Creates an event. Its conference is ROOM (its own meeting room, the default), LINK (conferenceUrl) or NONE.",
+          "Creates an event. Its conference is ROOM (its own meeting room, the default), LINK (conferenceUrl) or NONE. The caller attends it, unless attends is false: then only the people who are named are invited.",
         args: {
           ...driveItem,
           ...eventFields,
+          attends: ph.Boolean(),
           title: ph.String({ required: true }),
           startAt: ph.String({ required: true }),
           endAt: ph.String({ required: true }),
@@ -929,12 +937,28 @@ export class CalendarApiSubgraph extends Subgraph {
             CONFERENCES,
             "conference",
           );
+          // Whoever creates an event attends it, unless they do it for others.
+          const creator =
+            args.attends === false
+              ? []
+              : [
+                  {
+                    id: loaded.actor,
+                    name: "",
+                    email: null,
+                    response: "YES" as const,
+                  },
+                ];
           const attendees = subgraph.attendees(
             loaded,
-            [...new Set([loaded.actor, ...(args.attendeeIds ?? [])])],
+            [
+              ...new Set([
+                ...creator.map(({ id }) => id),
+                ...(args.attendeeIds ?? []),
+              ]),
+            ],
             args.guestEmails ?? [],
-            // Whoever creates an event attends it.
-            [{ id: loaded.actor, name: "", email: null, response: "YES" }],
+            creator,
           );
           const at = nowIso();
           const event = {
