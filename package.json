@@ -144,8 +144,8 @@
     "@solana-program/token": "0.9.0",
     "@solana/kit": "5.5.1",
     "date-fns": "4.3.0",
-    "rolldown": "1.2.19",
-    "vite": "8.3.8"
+    "rolldown": "$rolldown",
+    "vite": "$vite"
   },
   "trustedDependencies": [
     "@apollo/protobufjs",
