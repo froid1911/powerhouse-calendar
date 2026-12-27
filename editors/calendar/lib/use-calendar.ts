@@ -19,6 +19,8 @@ import { useIdentity, type Identity } from "./identity.js";
 
 /** Catches changes that reach the document without the API, such as another tool's. */
 const REFRESH_MS = 60_000;
+/** The same in a hidden tab, which still reminds people of their events. */
+const HIDDEN_REFRESH_MS = 5 * 60_000;
 /** Prevents back-to-back visibilitychange + focus events from fetching twice. */
 const PASSIVE_COOLDOWN_MS = 2_000;
 
@@ -27,21 +29,23 @@ export function isPageHidden(): boolean {
 }
 
 /**
- * Starts live updates and passive fallback polling for a calendar while
- * pausing passive polls when the tab is hidden and coalescing visibilitychange
- * and focus bursts. Returns the cleanup function.
+ * Starts live updates and passive fallback polling for a calendar. A hidden
+ * tab polls less often, and visibilitychange and focus bursts count once.
+ * Returns the cleanup function.
  */
 export function startCalendarSync(
   api: Pick<CalendarApi, "subscribe">,
   refreshNow: () => Promise<void>,
   options: {
     refreshMs?: number;
+    hiddenRefreshMs?: number;
     cooldownMs?: number;
     isHidden?: () => boolean;
     now?: () => number;
   } = {},
 ): () => void {
   const refreshMs = options.refreshMs ?? REFRESH_MS;
+  const hiddenRefreshMs = options.hiddenRefreshMs ?? HIDDEN_REFRESH_MS;
   const cooldownMs = options.cooldownMs ?? PASSIVE_COOLDOWN_MS;
   const hidden = options.isHidden ?? isPageHidden;
   const now = options.now ?? Date.now;
@@ -50,8 +54,8 @@ export function startCalendarSync(
 
   const trigger = (passive: boolean) => {
     if (passive) {
-      if (hidden()) return;
-      if (pending > 0 || now() - lastTriggerAt < cooldownMs) return;
+      const least = hidden() ? hiddenRefreshMs : cooldownMs;
+      if (pending > 0 || now() - lastTriggerAt < least) return;
     }
     lastTriggerAt = now();
     pending += 1;
@@ -65,7 +69,9 @@ export function startCalendarSync(
     if (change.kind !== "ROOM_UPDATED") trigger(false);
   });
   const timer = setInterval(() => trigger(true), refreshMs);
-  const onVisible = () => trigger(true);
+  const onVisible = () => {
+    if (!hidden()) trigger(true);
+  };
   if (typeof window !== "undefined")
     window.addEventListener("focus", onVisible);
   if (typeof document !== "undefined")

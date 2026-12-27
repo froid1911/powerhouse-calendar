@@ -133,7 +133,7 @@ describe("CalendarApi caching and SSE multiplexing", () => {
     expect(aborted).toBe(1);
   });
 
-  it("backs off SSE reconnects and pauses retries while the tab is hidden", async () => {
+  it("backs off SSE reconnects, and a hidden tab goes on trying", async () => {
     vi.useFakeTimers();
     const dom = installFakeDom(false);
     let attempts = 0;
@@ -157,21 +157,39 @@ describe("CalendarApi caching and SSE multiplexing", () => {
     await vi.advanceTimersByTimeAsync(1_500);
     expect(attempts).toBe(3);
 
-    // Hide the tab: retries must pause completely during 5 minutes hidden.
+    // Hidden, it goes on every 30 seconds at most: 5 minutes are 11 tries.
     dom.setHidden(true);
     await vi.advanceTimersByTimeAsync(5 * 60_000);
-    expect(attempts).toBe(3);
+    const whileHidden = attempts - 3;
+    expect(whileHidden).toBeGreaterThanOrEqual(9);
+    expect(whileHidden).toBeLessThanOrEqual(12);
 
     // Returning to the tab triggers a reconnect immediately.
+    const before = attempts;
     dom.setHidden(false);
     await vi.advanceTimersByTimeAsync(0);
-    expect(attempts).toBe(4);
+    expect(attempts).toBe(before + 1);
+    stop();
+  });
+
+  it("listens in a tab opened in the background, for its reminders", async () => {
+    vi.useFakeTimers();
+    installFakeDom(true);
+    let opened = 0;
+    vi.stubGlobal("fetch", async () => {
+      opened += 1;
+      return new Response(new ReadableStream<Uint8Array>(), { status: 200 });
+    });
+    const api = new CalendarApi("https://sb.test/graphql", "drive-1", "actor");
+    const stop = api.subscribe(() => undefined);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(opened).toBe(1);
     stop();
   });
 });
 
 describe("startCalendarSync and lobby polling", () => {
-  it("skips periodic calendar polls while hidden and coalesces visibilitychange + focus", async () => {
+  it("polls less while hidden and coalesces visibilitychange + focus", async () => {
     vi.useFakeTimers();
     const dom = installFakeDom(false);
     let onEvent: ((change: CalendarChange) => void) | undefined;
@@ -193,29 +211,33 @@ describe("startCalendarSync and lobby polling", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(refreshes).toBe(1);
 
-    // Hidden for 5 minutes: 0 background polls (was 5 before).
+    // Hidden for 5 minutes: 1 background poll (was 5 before). Changes made
+    // without the API have no event, and a reminder may depend on them.
     dom.setHidden(true);
-    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    await vi.advanceTimersByTimeAsync(4 * 60_000);
     expect(refreshes).toBe(1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(refreshes).toBe(2);
 
     // Switching back fires visibilitychange + focus back-to-back: only 1 refresh.
+    await vi.advanceTimersByTimeAsync(10_000);
     dom.setHidden(false);
     dom.focus();
     await vi.advanceTimersByTimeAsync(0);
-    expect(refreshes).toBe(2);
+    expect(refreshes).toBe(3);
 
     // SSE event refreshes immediately even within the passive cooldown; ROOM_UPDATED is ignored.
     onEvent?.({ kind: "ROOM_UPDATED", roomId: "room-1" });
     await vi.advanceTimersByTimeAsync(0);
-    expect(refreshes).toBe(2);
+    expect(refreshes).toBe(3);
 
     onEvent?.({ kind: "EVENT_CREATED", roomId: null });
     await vi.advanceTimersByTimeAsync(0);
-    expect(refreshes).toBe(3);
+    expect(refreshes).toBe(4);
 
     // While visible, 60s interval still ticks.
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(refreshes).toBe(4);
+    expect(refreshes).toBe(5);
     stop();
   });
 

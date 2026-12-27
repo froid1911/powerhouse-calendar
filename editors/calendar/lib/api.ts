@@ -214,18 +214,20 @@ type Variables = Record<string, unknown>;
 const SSE_RETRY_MIN_MS = 1_500;
 const SSE_RETRY_MAX_MS = 30_000;
 
-function waitUntilVisible(stopped: Promise<void>): Promise<void> {
-  if (typeof document === "undefined" || !document.hidden)
-    return Promise.resolve();
+/** Waits this long, or until the reader comes back to the tab. */
+function pause(ms: number, stopped: Promise<void>): Promise<void> {
   return new Promise<void>((resolve) => {
+    const page = typeof document === "undefined" ? undefined : document;
     const done = () => {
-      document.removeEventListener("visibilitychange", onChange);
+      clearTimeout(timer);
+      page?.removeEventListener("visibilitychange", onChange);
       resolve();
     };
     const onChange = () => {
-      if (!document.hidden) done();
+      if (!page?.hidden) done();
     };
-    document.addEventListener("visibilitychange", onChange);
+    const timer = setTimeout(done, ms);
+    page?.addEventListener("visibilitychange", onChange);
     void stopped.then(done);
   });
 }
@@ -591,8 +593,6 @@ export class CalendarApi {
     let controller: AbortController | undefined;
     const connect = async () => {
       while (!isStopped()) {
-        await waitUntilVisible(stoppedPromise);
-        if (isStopped()) break;
         controller = new AbortController();
         try {
           const response = await fetch(`${this.endpoint}/stream`, {
@@ -640,20 +640,14 @@ export class CalendarApi {
             }
           }
         } catch {
-          // Retry a dropped stream with backoff, paused while the tab is hidden.
+          // Retry a dropped stream, less and less often. A hidden tab does so
+          // too: it reminds people of events that others add or move.
         }
         if (isStopped()) break;
         dropped = true;
         const wait = retryMs;
         retryMs = Math.min(retryMs * 2, SSE_RETRY_MAX_MS);
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        await Promise.race([
-          new Promise<void>((resolve) => {
-            timer = setTimeout(resolve, wait);
-          }),
-          stoppedPromise,
-        ]);
-        if (timer !== undefined) clearTimeout(timer);
+        await pause(wait, stoppedPromise);
       }
     };
     void connect();
