@@ -33,7 +33,14 @@ export const calendarIndexFactoryBuilder: ProcessorFactoryBuilder = (
     }
     opened ??= module.relationalDb.createNamespace<DB>(NAMESPACE);
     tracker ??= new Map();
-    const store = await opened;
+    let store: IRelationalDb<DB>;
+    try {
+      store = await opened;
+    } catch (error) {
+      // The next drive tries again, or one failure would stop them all.
+      opened = undefined;
+      throw error;
+    }
 
     // Only calendar and meeting room documents: drive deletions are delivered
     // to a drive's processors regardless of filter, so listing document-drive

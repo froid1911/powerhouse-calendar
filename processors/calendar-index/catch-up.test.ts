@@ -344,6 +344,88 @@ describe("CalendarIndex startFrom=current catch-up and deduplication", () => {
     ).toEqual([{ event_id: "evt-1" }]);
   }, 20_000);
 
+  it("doesn't bring back a document that was deleted while the pass ran", async () => {
+    db = createTestRelationalDb();
+    const cal = buildCalendarDoc("cal-1", "Deleted meanwhile", 1);
+    const docs = new Map<string, StoredDocument>([["cal-1", cal]]);
+    const store = await db.createNamespace<DB>("CalendarIndex");
+    const { module } = createHostModule(db, docs, new Map());
+    const read = async (id: string) => docs.get(id);
+    const processor = new CalendarIndex("CalendarIndex", {}, store, "drive-1", {
+      read,
+    });
+    await processor.initAndUpgrade();
+    const source = {
+      find: async (search: { type: string }) => {
+        const listed = await module.read.find(search);
+        // The deletion reaches the index after the pass listed the document.
+        if (docs.delete("cal-1")) await processor.forget("cal-1");
+        return listed;
+      },
+    };
+    await catchUp(store, source, read, processor);
+    expect(await store.selectFrom("calendars").selectAll().execute()).toEqual(
+      [],
+    );
+    expect(await store.selectFrom("events").selectAll().execute()).toEqual([]);
+  }, 20_000);
+
+  it("keeps every calendar when one drive is deleted, and serves drives added later", async () => {
+    db = createTestRelationalDb();
+    const docs = new Map<string, StoredDocument>([
+      ["cal-1", buildCalendarDoc("cal-1", "Stays", 1)],
+    ]);
+    const { module } = createHostModule(
+      db,
+      docs,
+      new Map([["cal-1", "drive-1"]]),
+    );
+    const createRecords = await calendarIndexFactoryBuilder(module);
+    const [first] = await createRecords({ id: "drive-1" } as PHDocumentHeader);
+    const [second] = await createRecords({ id: "drive-2" } as PHDocumentHeader);
+    const store = (first.processor as CalendarIndex)["relationalDb"];
+    await (first.processor as CalendarIndex).refill?.();
+
+    await second.processor.onOperations([
+      testOperation({
+        documentId: "drive-2",
+        documentType: "powerhouse/document-drive",
+        scope: "document",
+        type: "DELETE_DOCUMENT",
+        input: { documentId: "drive-2" },
+      }),
+    ]);
+    const names = () => store.selectFrom("calendars").select("name").execute();
+    expect(await names()).toEqual([{ name: "Stays" }]);
+
+    const [third] = await createRecords({ id: "drive-3" } as PHDocumentHeader);
+    await third.processor.onOperations([
+      testOperation({
+        documentId: "cal-3",
+        documentType: "calendar/calendar",
+        scope: "global",
+        type: "SET_CALENDAR",
+        input: { name: "Later", timezone: "UTC" },
+      }),
+    ]);
+    expect(await names()).toHaveLength(2);
+  }, 20_000);
+
+  it("tries the database again for the next drive when it failed for one", async () => {
+    db = createTestRelationalDb();
+    const { module } = createHostModule(db, new Map(), new Map());
+    const createRecords = await calendarIndexFactoryBuilder(module);
+    vi.spyOn(db, "createNamespace").mockRejectedValueOnce(
+      new Error("temporary database failure"),
+    );
+    await expect(
+      createRecords({ id: "drive-1" } as PHDocumentHeader),
+    ).rejects.toThrow("temporary database failure");
+    expect(
+      await createRecords({ id: "drive-2" } as PHDocumentHeader),
+    ).toHaveLength(1);
+  }, 20_000);
+
   it("upgrades an existing v1.0.5 documents table without head_operation_index", async () => {
     db = createTestRelationalDb();
     const namespace = CalendarIndex.getNamespace("drive-1");

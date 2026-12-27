@@ -139,11 +139,17 @@ export class CalendarIndex extends RelationalDbProcessor<DB> {
     }
   }
 
-  /** Syncs a document's current state into the index if it is missing or behind. */
-  async syncDocument(document: StoredDocument): Promise<boolean> {
-    return serially(document.header.id, () =>
-      this.syncDocumentLocked(document),
-    );
+  /**
+   * Syncs a document's current state into the index if it is missing or behind.
+   * It is read again here: a pass lists all documents first, and one that was
+   * deleted since would come back and stay until the next start.
+   */
+  async syncDocument(listed: StoredDocument): Promise<boolean> {
+    const { id } = listed.header;
+    return serially(id, async () => {
+      const document = this.read ? await this.read(id) : listed;
+      return document ? this.syncDocumentLocked(document) : false;
+    });
   }
 
   /** Deletes all rows belonging to a document. */
