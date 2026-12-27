@@ -56,6 +56,9 @@ function setupWorld({ withRoom = true }: { withRoom?: boolean } = {}) {
   );
 
   const docs = new Map<string, CalendarDoc | RoomDoc>([["cal-1", calendar]]);
+  /** Which drive holds a document; "drive-1" unless a test says otherwise. */
+  const drives = new Map<string, string>();
+  const driveOf = (id: string) => drives.get(id) ?? "drive-1";
   let roomSeq = 1;
   let primaryRoomId = "";
 
@@ -125,7 +128,9 @@ function setupWorld({ withRoom = true }: { withRoom?: boolean } = {}) {
         counts.find += 1;
         return {
           results: [...docs.values()].filter(
-            (doc) => !search.type || doc.header.documentType === search.type,
+            (doc) =>
+              (!search.type || doc.header.documentType === search.type) &&
+              (!search.parentId || driveOf(doc.header.id) === search.parentId),
           ),
         };
       },
@@ -143,10 +148,16 @@ function setupWorld({ withRoom = true }: { withRoom?: boolean } = {}) {
           counts.getRoom += 1;
         return doc;
       },
-      getIncomingRelationships: async () => {
+      // Loads the whole drive, which these requests have no use for.
+      getIncomingRelationships: async (id: string) => {
         counts.incoming += 1;
-        return { results: [{ header: { id: "drive-1" } }] };
+        return { results: [{ header: { id: driveOf(id) } }] };
       },
+      getIncomingRelationshipEdges: async (id: string) => ({
+        results: docs.has(id)
+          ? [{ sourceId: driveOf(id), targetId: id, relationshipType: "child" }]
+          : [],
+      }),
     },
     write: {
       create: async (doc: RoomDoc) => {
@@ -230,11 +241,90 @@ function setupWorld({ withRoom = true }: { withRoom?: boolean } = {}) {
     });
   };
 
-  return { call, counts, resetCounts, docs, primaryRoomId };
+  return { call, counts, resetCounts, docs, drives, primaryRoomId };
 }
 
 afterEach(() => {
   vi.unstubAllEnvs();
+});
+
+/** A calendar in drive-2 that the people of drive-1 have no rights to. */
+function addForeignCalendar(world: ReturnType<typeof setupWorld>) {
+  let foreign: CalendarDoc = Calendar.utils.createDocument();
+  foreign.header.id = "cal-2";
+  foreign = Calendar.reducer(
+    foreign,
+    Calendar.actions.setCalendar({
+      name: "Private",
+      timezone: "UTC",
+      defaultDurationMinutes: 30,
+    }),
+  );
+  foreign = Calendar.reducer(
+    foreign,
+    Calendar.actions.addMember({
+      id: MEL,
+      name: "Mel",
+      role: "OWNER",
+      joinedAt: AT,
+    }),
+  );
+  world.docs.set("cal-2", foreign);
+  world.drives.set("cal-2", "drive-2");
+}
+
+/** What anybody who may write to a room can do past this API. */
+function pointRoomAt(world: ReturnType<typeof setupWorld>, calendarId: string) {
+  const room = world.docs.get("room-1") as RoomDoc;
+  world.docs.set(
+    "room-1",
+    MeetingRoom.reducer(
+      room,
+      MeetingRoom.actions.setUpRoom({
+        title: "Standup",
+        calendarId,
+        kind: "MEET",
+        hostId: OLA,
+        locked: false,
+        recording: false,
+        allowGuests: true,
+      }),
+    ),
+  );
+}
+
+describe("a calendar belongs to its drive, whatever a room says", () => {
+  it("never serves another drive's calendar that a room names", async () => {
+    const world = setupWorld();
+    addForeignCalendar(world);
+    pointRoomAt(world, "cal-2");
+    await world.call("mutation", "calendarSendRoomChat", MEL, {
+      roomId: "room-1",
+      text: "Hello",
+    });
+    const read = (await world.call("query", "calendarGet", MEL, {
+      driveId: "drive-1",
+    })) as { name: string };
+    expect(read.name).toBe("Team");
+  });
+
+  it("takes nobody for an admin because of a calendar the room names", async () => {
+    const world = setupWorld();
+    addForeignCalendar(world);
+    pointRoomAt(world, "cal-2");
+    await expect(
+      world.call("mutation", "calendarEndRoom", MEL, { roomId: "room-1" }),
+    ).rejects.toThrow("to control this meeting");
+  });
+
+  it("stops serving a calendar that moved to another drive", async () => {
+    const world = setupWorld();
+    await world.call("query", "calendarGet", MEL, { driveId: "drive-1" });
+    world.drives.set("cal-1", "drive-2");
+    await expect(
+      world.call("query", "calendarGet", MEL, { driveId: "drive-1" }),
+    ).rejects.toThrow("This drive has no calendar yet.");
+  });
 });
 
 describe("CalendarApiSubgraph read efficiency", () => {

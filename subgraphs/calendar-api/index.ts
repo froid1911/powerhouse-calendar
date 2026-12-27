@@ -240,14 +240,15 @@ export class CalendarApiSubgraph extends Subgraph {
   static override readonly subgraphName = "calendar-api";
 
   private calendarByDriveMap?: Map<string, string>;
-  private driveByCalendarMap?: Map<string, string>;
 
+  /**
+   * Which calendar a drive holds. The clients read and write with the server's
+   * own rights, and callers are only checked against the drive. So an id gets
+   * in here from the drive's children alone, never from a document's content,
+   * and is checked against the drive again on each use.
+   */
   private get calendarByDrive(): Map<string, string> {
     return (this.calendarByDriveMap ??= new Map());
-  }
-
-  private get driveByCalendar(): Map<string, string> {
-    return (this.driveByCalendarMap ??= new Map());
   }
 
   private isDeleted(document: unknown): boolean {
@@ -257,9 +258,16 @@ export class CalendarApiSubgraph extends Subgraph {
     );
   }
 
-  private rememberCalendar(driveId: string, calendarId: string): void {
-    this.calendarByDrive.set(driveId, calendarId);
-    this.driveByCalendar.set(calendarId, driveId);
+  /** The drives that hold a document. Loads no documents. */
+  private async drivesOf(
+    request: Context,
+    documentId: string,
+  ): Promise<string[]> {
+    const edges = await request.clients.read.getIncomingRelationshipEdges(
+      documentId,
+      "child",
+    );
+    return edges.results.map((edge) => edge.sourceId);
   }
 
   private checksIdentity(): boolean {
@@ -294,18 +302,21 @@ export class CalendarApiSubgraph extends Subgraph {
     const cachedId = this.calendarByDrive.get(driveId);
     if (cachedId) {
       try {
-        const document = await request.clients.read.get(cachedId);
+        const [drives, document] = await Promise.all([
+          this.drivesOf(request, cachedId),
+          request.clients.read.get(cachedId),
+        ]);
         if (
+          drives.includes(driveId) &&
           Calendar.utils.isDocumentOfType(document) &&
           !this.isDeleted(document)
         ) {
           return document;
         }
       } catch {
-        // Deleted, moved or unavailable: evict and scan the drive again.
+        // Deleted or unavailable: evict and scan the drive again.
       }
       this.calendarByDrive.delete(driveId);
-      this.driveByCalendar.delete(cachedId);
     }
     let page = await request.clients.read.find({
       parentId: driveId,
@@ -318,7 +329,7 @@ export class CalendarApiSubgraph extends Subgraph {
           !this.isDeleted(document),
       );
       if (match) {
-        this.rememberCalendar(driveId, match.header.id);
+        this.calendarByDrive.set(driveId, match.header.id);
         return match;
       }
       if (!page.next) return null;
@@ -433,7 +444,7 @@ export class CalendarApiSubgraph extends Subgraph {
       document.header.name = name;
       const created = await request.clients.write.create(document, driveId);
       await created.readable;
-      this.rememberCalendar(driveId, created.documentId);
+      this.calendarByDrive.set(driveId, created.documentId);
       const timezone =
         args.timezone?.trim() ||
         process.env.CALENDAR_DEFAULT_TIMEZONE?.trim() ||
@@ -525,46 +536,6 @@ export class CalendarApiSubgraph extends Subgraph {
     };
   }
 
-  private async resolveRoomDrive(
-    request: Context,
-    roomId: string,
-    calendarId: string | null | undefined,
-  ): Promise<string> {
-    if (calendarId) {
-      const cached = this.driveByCalendar.get(calendarId);
-      if (cached) return cached;
-    }
-    const parents = await request.clients.read.getIncomingRelationships(
-      roomId,
-      "child",
-    );
-    const driveId = parents.results[0]?.header.id ?? "";
-    if (driveId && calendarId) this.rememberCalendar(driveId, calendarId);
-    return driveId;
-  }
-
-  private async readCalendarForRoom(
-    request: Context,
-    driveId: string,
-    calendarId: string | null | undefined,
-  ): Promise<CalendarDocument | null> {
-    if (calendarId) {
-      try {
-        const document = await request.clients.read.get(calendarId);
-        if (
-          Calendar.utils.isDocumentOfType(document) &&
-          !this.isDeleted(document)
-        ) {
-          if (driveId) this.rememberCalendar(driveId, document.header.id);
-          return document;
-        }
-      } catch {
-        // Fall back to looking up the drive's calendar.
-      }
-    }
-    return driveId ? this.findCalendar(request, driveId) : null;
-  }
-
   private async loadRoom(
     request: Context,
     args: { roomId: string; actorId?: string | null },
@@ -572,11 +543,7 @@ export class CalendarApiSubgraph extends Subgraph {
     needsCalendar: boolean | ((caller: string) => boolean) = true,
   ): Promise<LoadedRoom> {
     const { roomId, room, caller } = await this.readRoom(request, args, write);
-    const driveId = await this.resolveRoomDrive(
-      request,
-      roomId,
-      room.calendarId,
-    );
+    const driveId = (await this.drivesOf(request, roomId))[0] ?? "";
     const loadCalendar =
       typeof needsCalendar === "function"
         ? needsCalendar(caller)
@@ -593,11 +560,9 @@ export class CalendarApiSubgraph extends Subgraph {
         isHost: sameId(room.hostId, actor),
       };
     }
-    const calendar = await this.readCalendarForRoom(
-      request,
-      driveId,
-      room.calendarId,
-    );
+    // The drive's own calendar decides who is an admin here. The room names a
+    // calendar too, but whoever writes to the room chooses that one.
+    const calendar = driveId ? await this.findCalendar(request, driveId) : null;
     const member = calendar ? findMember(calendar.state.global, caller) : null;
     const actor = member?.id ?? caller;
     const isHost =
@@ -1486,6 +1451,13 @@ export class CalendarApiSubgraph extends Subgraph {
         ? calendar.state.global.events.find((event) => event.id === eventId)
         : undefined;
       if (Calendar.utils.isDocumentOfType(calendar) && current?.roomId) {
+        // Somebody else attached a room meanwhile; the event is saved all the same.
+        publish({
+          kind,
+          driveId: loaded.driveId,
+          calendarId: loaded.calendarId,
+          at: nowIso(),
+        });
         return snapshot(
           loaded.driveId,
           loaded.calendarId,
