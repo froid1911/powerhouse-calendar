@@ -227,6 +227,36 @@ export function entriesBetween(
   );
 }
 
+/** What a link says of one date of an event: the day it starts on, in UTC. */
+export const dateOf = (entry: Entry) =>
+  entry.key.slice(entry.event.id.length + 1).slice(0, 10);
+
+/**
+ * The date of an event that a link leads to. Of a repeating event that is the
+ * one it names; the next one when it names none, or one that was moved since.
+ */
+export function entryAt(
+  event: CalendarEvent,
+  on: string | null,
+  now = new Date(),
+): Entry | null {
+  const around = (at: number, days: number) =>
+    entriesBetween([event], new Date(at - 2 * DAY), new Date(at + days * DAY));
+  const first = Date.parse(event.startAt);
+  if (event.recurrence) {
+    const day = on ? Date.parse(`${on}T00:00:00.000Z`) : NaN;
+    const named = Number.isFinite(day)
+      ? around(day, 3).find((entry) => dateOf(entry) === on)
+      : undefined;
+    if (named) return named;
+    const next = around(Math.max(first, now.getTime()), 2 * 366).find(
+      (entry) => entry.end > now,
+    );
+    if (next) return next;
+  }
+  return around(first, 3).at(0) ?? null;
+}
+
 /** Banner entries sit above the hours: all-day events and those of a day or more. */
 export const isBanner = (entry: Entry) =>
   entry.event.allDay || entry.end.getTime() - entry.start.getTime() >= DAY;

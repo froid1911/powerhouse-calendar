@@ -16,6 +16,7 @@ import {
   type CalendarSnapshot,
 } from "./api.js";
 import { useIdentity, type Identity } from "./identity.js";
+import { dateOf, type Entry } from "./schedule.js";
 
 /** Catches changes that reach the document without the API, such as another tool's. */
 const REFRESH_MS = 60_000;
@@ -106,6 +107,8 @@ export type Calendar = {
   notify: (message: string, type?: "success" | "error" | "info") => void;
   /** The link that opens a meeting in this calendar. */
   meetingLink: (roomId: string) => string;
+  /** The link that opens this calendar with one date of an event. */
+  eventLink: (entry: Entry) => string;
 };
 
 export const messageOf = (error: unknown) =>
@@ -209,16 +212,29 @@ export function useCalendar(): Calendar {
     [api, notify],
   );
 
-  const meetingLink = useCallback(
-    (roomId: string) => {
+  const linkTo = useCallback(
+    (asked: Record<string, string>) => {
       const path = drive
         ? navigation.hrefFor?.({ driveSlug: makeDriveSlug(drive) })
         : undefined;
       const url = new URL(path ?? location.pathname, location.origin);
-      url.searchParams.set("meet", roomId);
+      for (const [name, value] of Object.entries(asked))
+        url.searchParams.set(name, value);
       return url.href;
     },
     [drive, navigation],
+  );
+  const meetingLink = useCallback(
+    (roomId: string) => linkTo({ meet: roomId }),
+    [linkTo],
+  );
+  const eventLink = useCallback(
+    (entry: Entry) =>
+      linkTo({
+        event: entry.event.id,
+        ...(entry.event.recurrence ? { on: dateOf(entry) } : {}),
+      }),
+    [linkTo],
   );
 
   const me = snapshot ? findById(snapshot.members, identity.id) : null;
@@ -240,5 +256,6 @@ export function useCalendar(): Calendar {
     },
     notify,
     meetingLink,
+    eventLink,
   };
 }

@@ -567,6 +567,28 @@ describe("adding a meeting", () => {
     expect(docs.size).toBe(2);
   });
 
+  it("leads into the call and to the meeting, and nowhere once it is off", async () => {
+    const { ctx, plan, run, events, world } = setUp();
+    const add = await plan("addMeeting", STANDUP);
+    const { links } = await run("addMeeting", add.todo);
+    const [{ id, roomId }] = events();
+    expect(roomId).toBeTruthy();
+    expect(links).toEqual([
+      { label: "Join the call", at: `?meet=${roomId}` },
+      { label: "Open the meeting", at: `?event=${id}` },
+    ]);
+    const off = await plan("cancelMeeting", { meeting: "Standup" });
+    expect((await run("cancelMeeting", off.todo)).links).toEqual([]);
+    // Without a room there is no call to lead into.
+    world.failRooms = true;
+    const other = await plan("addMeeting", { ...STANDUP, title: "Review" });
+    const got = await run("addMeeting", other.todo, {
+      ...ctx(),
+      changeId: "change-2",
+    });
+    expect(got.links.map(({ label }) => label)).toEqual(["Open the meeting"]);
+  });
+
   it("says so when the meeting is there and its room isn't", async () => {
     const { done, world, events } = setUp();
     world.failRooms = true;

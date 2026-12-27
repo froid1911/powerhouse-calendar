@@ -10,6 +10,7 @@ import {
 import {
   addMinutes,
   dateKey,
+  entryAt,
   nextEventId,
   shiftDate,
   startOfDay,
@@ -55,7 +56,13 @@ function initialView(): ScheduleView {
   );
 }
 
-const meetingInUrl = () => new URLSearchParams(location.search).get("meet");
+const inUrl = (name: string) => new URLSearchParams(location.search).get(name);
+const meetingInUrl = () => inUrl("meet");
+/** A link to an event asks for it once, when the calendar is there. */
+const eventInUrl = () => {
+  const id = inUrl("event");
+  return id ? { id, on: inUrl("on") } : null;
+};
 
 export function CalendarApp() {
   useDriveIcon();
@@ -69,6 +76,7 @@ export function CalendarApp() {
     run,
     notify,
     meetingLink,
+    eventLink,
     api,
   } = calendar;
   const navigation = usePHNavigation();
@@ -82,7 +90,12 @@ export function CalendarApp() {
   const [invited, setInvited] = useState<CalendarEvent | null>(null);
   const [settings, setSettings] = useState(false);
   const [sidebar, setSidebar] = useState(() => window.innerWidth >= 1024);
-  const [looking, setLooking] = useState(() => Boolean(meetingInUrl()));
+  const [looking, setLooking] = useState(() =>
+    Boolean(meetingInUrl() ?? eventInUrl()),
+  );
+  const [asked, setAsked] = useState<ReturnType<typeof eventInUrl> | "gone">(
+    eventInUrl,
+  );
   const [startingCall, setStartingCall] = useState(false);
   const [meeting, setMeeting] = useState<string | null>(meetingInUrl);
   const days = useMemo(
@@ -100,6 +113,27 @@ export function CalendarApp() {
       { replace: true },
     );
   }, [meeting, navigation]);
+
+  // What a link asks for is shown on its day, in the middle of the window.
+  if (asked && asked !== "gone" && snapshot && status === "ready") {
+    const event = snapshot.events.find(({ id }) => id === asked.id);
+    const entry = event && entryAt(event, asked.on);
+    setAsked(entry ? null : "gone");
+    if (entry) {
+      const [x, y] = [window.innerWidth / 2 - 216, window.innerHeight / 5];
+      setDate(startOfDay(entry.start));
+      setOpen({ entry, anchor: new DOMRect(x, y, 0, 0) });
+    }
+  }
+  // It was followed, so a reload doesn't do that again.
+  useEffect(() => {
+    if ((asked && asked !== "gone") || !eventInUrl()) return;
+    if (asked) notify("This event isn't in the calendar any more.", "info");
+    navigation.setSearch(
+      (before) => ({ ...before, event: undefined, on: undefined }),
+      { replace: true },
+    );
+  }, [asked, notify, navigation]);
 
   const canEdit = (entry: Entry) =>
     me
@@ -418,6 +452,7 @@ export function CalendarApp() {
           canEdit={canEdit(open.entry)}
           canAnswer={Boolean(me)}
           meetingLink={meetingLink}
+          eventLink={eventLink}
           onJoin={() => join(openEvent)}
           onEdit={() => edit({ ...open.entry, event: openEvent })}
           onRemove={async () => {

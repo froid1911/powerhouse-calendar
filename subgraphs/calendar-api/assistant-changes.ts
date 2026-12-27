@@ -68,6 +68,12 @@ export interface ChangeContext extends AssistantContext {
   changeId: string;
 }
 type Line = { label: string; before?: string; after: string };
+/**
+ * Where the chat can lead people: `at` is what follows the address of the
+ * calendar's drive in Connect, which only Connect knows.
+ */
+export type Link = { label: string; at: string };
+type Done = { text: string; links: Link[] };
 type Plan = { title: string; lines: Line[]; about: string; todo: unknown };
 
 const ADD = "calendarCreateEvent";
@@ -291,6 +297,22 @@ function storedText(meeting: Meeting, zone: string, how: string): string {
     .join(" ");
 }
 
+/** Into its room, for everybody who may open the calendar, and to its card. */
+function linksTo({ id, conference, roomId }: Meeting): Link[] {
+  const at = (name: string, value: string) =>
+    `?${new URLSearchParams({ [name]: value }).toString()}`;
+  return [
+    ...(conference === "ROOM" && roomId
+      ? [{ label: "Join the call", at: at("meet", roomId) }]
+      : []),
+    { label: "Open the meeting", at: at("event", id) },
+  ];
+}
+const stored = (meeting: Meeting, zone: string, how: string): Done => ({
+  text: storedText(meeting, zone, how),
+  links: linksTo(meeting),
+});
+
 /**
  * Runs a mutation and says how the meeting is stored. A meeting is saved
  * before its room is made, so a failure isn't the end of it: what is there
@@ -459,7 +481,7 @@ async function planAdd(args: Args, ctx: AssistantContext): Promise<Plan> {
   };
 }
 
-async function runAdd(todo: unknown, ctx: ChangeContext): Promise<string> {
+async function runAdd(todo: unknown, ctx: ChangeContext): Promise<Done> {
   const input = todo as Record<string, unknown>;
   const { calendar } = await open(ctx);
   await wasAllowed(ctx, calendar, null);
@@ -467,14 +489,14 @@ async function runAdd(todo: unknown, ctx: ChangeContext): Promise<string> {
   const id = `evt-${createHash("sha256").update(ctx.changeId).digest("hex").slice(0, 32)}`;
   const before = calendar.events.find((one) => one.id === id);
   if (before)
-    return storedText(before, calendar.timezone, "is in the calendar already");
+    return stored(before, calendar.timezone, "is in the calendar already");
   const { meeting, zone } = await storedAfter(
     ctx,
     ADD,
     { id, ...input },
     (one) => one !== undefined && holds(one, input),
   );
-  return storedText(meeting, zone, "is in the calendar");
+  return stored(meeting, zone, "is in the calendar");
 }
 
 // ---- Change ----
@@ -782,7 +804,7 @@ async function stillThere(
   return meeting;
 }
 
-async function runChange(todo: unknown, ctx: ChangeContext): Promise<string> {
+async function runChange(todo: unknown, ctx: ChangeContext): Promise<Done> {
   const { id, basis, input, add, remove } = todo as ChangeTodo;
   const before = await stillThere({ id, basis }, ctx);
   const isAboutPeople = add.length + remove.length > 0;
@@ -804,7 +826,7 @@ async function runChange(todo: unknown, ctx: ChangeContext): Promise<string> {
       holds(one, input) &&
       one.updatedAt !== before.updatedAt,
   );
-  return storedText(meeting, zone, "was changed");
+  return stored(meeting, zone, "was changed");
 }
 
 // ---- Cancel ----
@@ -844,7 +866,7 @@ async function planCancel(args: Args, ctx: AssistantContext): Promise<Plan> {
   };
 }
 
-async function runCancel(todo: unknown, ctx: ChangeContext): Promise<string> {
+async function runCancel(todo: unknown, ctx: ChangeContext): Promise<Done> {
   const { id, basis } = todo as Pick<ChangeTodo, "id" | "basis">;
   await stillThere({ id, basis }, ctx);
   const { meeting, zone } = await storedAfter(
@@ -853,7 +875,10 @@ async function runCancel(todo: unknown, ctx: ChangeContext): Promise<string> {
     { id },
     (one) => one?.status === "CANCELLED",
   );
-  return `“${short(titleOf(meeting))}” was cancelled (${whenOf(meeting, zone)}${meeting.recurrence ? ", with all its repeats" : ""}). Nobody was written to.`;
+  return {
+    text: `“${short(titleOf(meeting))}” was cancelled (${whenOf(meeting, zone)}${meeting.recurrence ? ", with all its repeats" : ""}). Nobody was written to.`,
+    links: [],
+  };
 }
 
 // ---- Answer ----
@@ -900,7 +925,7 @@ async function planAnswer(args: Args, ctx: AssistantContext): Promise<Plan> {
   };
 }
 
-async function runAnswer(todo: unknown, ctx: ChangeContext): Promise<string> {
+async function runAnswer(todo: unknown, ctx: ChangeContext): Promise<Done> {
   const { id, response, me } = todo as Record<"id" | "response" | "me", string>;
   if (ctx.readers.length !== 1 || ctx.by.decided !== ctx.by.owner)
     throw new Refusal(ONLY_OWN);
@@ -914,7 +939,10 @@ async function runAnswer(todo: unknown, ctx: ChangeContext): Promise<string> {
       ) ?? false,
   );
   const said = answerIn(response.toLowerCase()) ?? "maybe";
-  return `Your answer to “${short(titleOf(meeting))}” is stored: ${ANSWERS[said].toLowerCase()}.`;
+  return {
+    text: `Your answer to “${short(titleOf(meeting))}” is stored: ${ANSWERS[said].toLowerCase()}.`,
+    links: linksTo(meeting),
+  };
 }
 
 // ---- What the AI is told ----
@@ -1045,6 +1073,7 @@ export const calendarChanges = () =>
     },
     async run(todo: unknown, ctx: ChangeContext) {
       // The calendar isn't among the drive's nodes, so none is named.
-      return { text: await run(todo, ctx), documents: [] };
+      // A chat that doesn't know links leaves them out.
+      return { ...(await run(todo, ctx)), documents: [] };
     },
   }));

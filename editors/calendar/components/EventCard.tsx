@@ -58,6 +58,7 @@ export function EventCard({
   canEdit,
   canAnswer,
   meetingLink,
+  eventLink,
   onJoin,
   onEdit,
   onRemove,
@@ -72,6 +73,7 @@ export function EventCard({
   canEdit: boolean;
   canAnswer: boolean;
   meetingLink: (roomId: string) => string;
+  eventLink: (entry: Entry) => string;
   onJoin: () => void;
   onEdit: () => void;
   onRemove: () => Promise<boolean>;
@@ -127,6 +129,11 @@ export function EventCard({
         {canEdit && (
           <IconButton icon="edit" label="Edit event" onClick={onEdit} />
         )}
+        <IconButton
+          icon="link"
+          label="Copy a link to this event"
+          onClick={() => onCopy(eventLink(entry))}
+        />
         {outside.length > 0 && (
           <IconButton
             icon="mail"
