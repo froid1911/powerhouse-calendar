@@ -15,12 +15,18 @@ export const calendarIndexFactoryBuilder: ProcessorFactoryBuilder =
     const store =
       await module.relationalDb.createNamespace<CalendarIndex>(namespace);
 
-    // Create a filter for the processor. An omitted field matches every value.
-    // Only `documentId` honours "*", so "*" elsewhere would match nothing.
-    // Scope "document" carries DELETE_DOCUMENT and PURGE_DOCUMENT.
+    // Only what the index stores: a drive can hold far more of other types,
+    // and every new package version reads its whole history again. Drives are
+    // in it so that deleting one drops the namespace.
     const filter: ProcessorFilter = {
       branch: ["main"],
       documentId: ["*"],
+      documentType: [
+        "calendar/calendar",
+        "calendar/meeting-room",
+        "powerhouse/document-drive",
+      ],
+      // Scope "document" carries DELETE_DOCUMENT and PURGE_DOCUMENT.
       scope: ["global", "document"],
     };
 
@@ -40,6 +46,9 @@ export const calendarIndexFactoryBuilder: ProcessorFactoryBuilder =
       {
         processor,
         filter,
+        // It reads each action's input, never a document's state, so a replay
+        // needs none. The switchboard runs such replays before slower ones.
+        replayState: "operations",
       },
     ];
   };
