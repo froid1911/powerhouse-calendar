@@ -26,15 +26,16 @@ async function register() {
 }
 
 describe("the calendar index's registration", () => {
-  it("asks for calendars, rooms and drives only, and replays without state", async () => {
-    const { filter, replayState } = await register();
+  it("asks for calendars and rooms only, starts at current, and replays without state", async () => {
+    const { filter, replayState, startFrom, id } = await register();
     expect(filter.documentType).toEqual([
       "calendar/calendar",
       "calendar/meeting-room",
-      "powerhouse/document-drive",
     ]);
     expect(filter.scope).toContain("document");
+    expect(startFrom).toBe("current");
     expect(replayState).toBe("operations");
+    expect(id).toBe("calendar-index");
   });
 
   it("indexes the same events from a mixed history without the other types", async () => {

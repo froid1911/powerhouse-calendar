@@ -17,7 +17,7 @@ import { ph, type DocumentOf } from "document-model";
 import { GraphQLError } from "graphql";
 import { Calendar } from "../../document-models/calendar/index.js";
 import { MeetingRoom } from "../../document-models/meeting-room/index.js";
-import { isWallet, sameId, storedId } from "../../lib/address.js";
+import { findById, isWallet, sameId, storedId } from "../../lib/address.js";
 import { driveIconToSet } from "../../lib/app-icon.js";
 import {
   actorId,
@@ -239,6 +239,29 @@ type LoadedRoom = {
 export class CalendarApiSubgraph extends Subgraph {
   static override readonly subgraphName = "calendar-api";
 
+  private calendarByDriveMap?: Map<string, string>;
+  private driveByCalendarMap?: Map<string, string>;
+
+  private get calendarByDrive(): Map<string, string> {
+    return (this.calendarByDriveMap ??= new Map());
+  }
+
+  private get driveByCalendar(): Map<string, string> {
+    return (this.driveByCalendarMap ??= new Map());
+  }
+
+  private isDeleted(document: unknown): boolean {
+    return (
+      (document as { state?: { document?: { isDeleted?: boolean } } }).state
+        ?.document?.isDeleted === true
+    );
+  }
+
+  private rememberCalendar(driveId: string, calendarId: string): void {
+    this.calendarByDrive.set(driveId, calendarId);
+    this.driveByCalendar.set(calendarId, driveId);
+  }
+
   private checksIdentity(): boolean {
     return this.authorizationService.config.policy !== AuthorizationPolicy.OPEN;
   }
@@ -255,24 +278,52 @@ export class CalendarApiSubgraph extends Subgraph {
     driveId: string,
     write: boolean,
   ): Promise<string> {
-    if (write) await this.assertCanWrite(driveId, request);
-    else await this.assertCanRead(driveId, request);
-    return this.resolveCanonicalDocumentId(driveId, request);
+    const handle: Awaited<ReturnType<Subgraph["assertCanRead"]>> | undefined =
+      write
+        ? await this.assertCanWrite(driveId, request)
+        : await this.assertCanRead(driveId, request);
+    return handle?.isResolved
+      ? handle.canonicalId()
+      : this.resolveCanonicalDocumentId(driveId, request);
   }
 
   private async findCalendar(
     request: Context,
     driveId: string,
   ): Promise<CalendarDocument | null> {
-    const found = await request.clients.read.find({
+    const cachedId = this.calendarByDrive.get(driveId);
+    if (cachedId) {
+      try {
+        const document = await request.clients.read.get(cachedId);
+        if (
+          Calendar.utils.isDocumentOfType(document) &&
+          !this.isDeleted(document)
+        ) {
+          return document;
+        }
+      } catch {
+        // Deleted, moved or unavailable: evict and scan the drive again.
+      }
+      this.calendarByDrive.delete(driveId);
+      this.driveByCalendar.delete(cachedId);
+    }
+    let page = await request.clients.read.find({
       parentId: driveId,
       type: CALENDAR_TYPE,
     });
-    return (
-      found.results.find((document) =>
-        Calendar.utils.isDocumentOfType(document),
-      ) ?? null
-    );
+    for (;;) {
+      const match = page.results.find(
+        (document): document is CalendarDocument =>
+          Calendar.utils.isDocumentOfType(document) &&
+          !this.isDeleted(document),
+      );
+      if (match) {
+        this.rememberCalendar(driveId, match.header.id);
+        return match;
+      }
+      if (!page.next) return null;
+      page = await page.next();
+    }
   }
 
   private async loadCalendar(
@@ -382,6 +433,7 @@ export class CalendarApiSubgraph extends Subgraph {
       document.header.name = name;
       const created = await request.clients.write.create(document, driveId);
       await created.readable;
+      this.rememberCalendar(driveId, created.documentId);
       const timezone =
         args.timezone?.trim() ||
         process.env.CALENDAR_DEFAULT_TIMEZONE?.trim() ||
@@ -448,34 +500,111 @@ export class CalendarApiSubgraph extends Subgraph {
     return created.documentId;
   }
 
-  private async loadRoom(
+  private async readRoom(
     request: Context,
     args: { roomId: string; actorId?: string | null },
     write = true,
-  ): Promise<LoadedRoom> {
-    if (write) await this.assertCanWrite(args.roomId, request);
-    else await this.assertCanRead(args.roomId, request);
-    const document = await request.clients.read.get(args.roomId);
+  ): Promise<{ roomId: string; room: RoomState; caller: string }> {
+    const handle: Awaited<ReturnType<Subgraph["assertCanRead"]>> | undefined =
+      write
+        ? await this.assertCanWrite(args.roomId, request)
+        : await this.assertCanRead(args.roomId, request);
+    const document = await request.clients.read.get(
+      handle?.fetchIdentifier ?? args.roomId,
+    );
     if (!MeetingRoom.utils.isDocumentOfType(document)) {
       throw new GraphQLError("This link doesn't lead to a meeting.", {
         extensions: { code: "ROOM_NOT_FOUND" },
       });
     }
-    const room = document.state.global;
     const caller = this.actor(request, args.actorId);
+    return {
+      roomId: document.header.id,
+      room: document.state.global,
+      caller,
+    };
+  }
+
+  private async resolveRoomDrive(
+    request: Context,
+    roomId: string,
+    calendarId: string | null | undefined,
+  ): Promise<string> {
+    if (calendarId) {
+      const cached = this.driveByCalendar.get(calendarId);
+      if (cached) return cached;
+    }
     const parents = await request.clients.read.getIncomingRelationships(
-      document.header.id,
+      roomId,
       "child",
     );
     const driveId = parents.results[0]?.header.id ?? "";
-    const calendar = driveId ? await this.findCalendar(request, driveId) : null;
+    if (driveId && calendarId) this.rememberCalendar(driveId, calendarId);
+    return driveId;
+  }
+
+  private async readCalendarForRoom(
+    request: Context,
+    driveId: string,
+    calendarId: string | null | undefined,
+  ): Promise<CalendarDocument | null> {
+    if (calendarId) {
+      try {
+        const document = await request.clients.read.get(calendarId);
+        if (
+          Calendar.utils.isDocumentOfType(document) &&
+          !this.isDeleted(document)
+        ) {
+          if (driveId) this.rememberCalendar(driveId, document.header.id);
+          return document;
+        }
+      } catch {
+        // Fall back to looking up the drive's calendar.
+      }
+    }
+    return driveId ? this.findCalendar(request, driveId) : null;
+  }
+
+  private async loadRoom(
+    request: Context,
+    args: { roomId: string; actorId?: string | null },
+    write = true,
+    needsCalendar: boolean | ((caller: string) => boolean) = true,
+  ): Promise<LoadedRoom> {
+    const { roomId, room, caller } = await this.readRoom(request, args, write);
+    const driveId = await this.resolveRoomDrive(
+      request,
+      roomId,
+      room.calendarId,
+    );
+    const loadCalendar =
+      typeof needsCalendar === "function"
+        ? needsCalendar(caller)
+        : needsCalendar;
+    if (!loadCalendar) {
+      const participant = findById(room.members, caller);
+      const actor = participant?.id ?? caller;
+      return {
+        roomId,
+        driveId,
+        room,
+        actor,
+        member: null,
+        isHost: sameId(room.hostId, actor),
+      };
+    }
+    const calendar = await this.readCalendarForRoom(
+      request,
+      driveId,
+      room.calendarId,
+    );
     const member = calendar ? findMember(calendar.state.global, caller) : null;
     const actor = member?.id ?? caller;
     const isHost =
       sameId(room.hostId, actor) ||
       member?.role === "OWNER" ||
       member?.role === "ADMIN";
-    return { roomId: document.header.id, driveId, room, actor, member, isHost };
+    return { roomId, driveId, room, actor, member, isHost };
   }
 
   private async writeRoom(
@@ -866,32 +995,47 @@ export class CalendarApiSubgraph extends Subgraph {
             updatedAt: at,
             allowOverlap: args.allowOverlap ?? true,
           };
-          const saved = await subgraph.writeCalendar(
-            request,
-            loaded,
-            [
-              Calendar.actions.createEvent(event),
-              ...(args.reminderMinutes == null
-                ? []
-                : [
-                    Calendar.actions.setReminder({
-                      eventId: args.id,
-                      minutesBefore: args.reminderMinutes,
-                      updatedAt: at,
-                    }),
-                  ]),
-            ],
-            "EVENT_CREATED",
-          );
-          if (conference !== "ROOM") return saved;
+          const actions: Actions = [
+            Calendar.actions.createEvent(event),
+            ...(args.reminderMinutes == null
+              ? []
+              : [
+                  Calendar.actions.setReminder({
+                    eventId: args.id,
+                    minutesBefore: args.reminderMinutes,
+                    updatedAt: at,
+                  }),
+                ]),
+          ];
+          if (conference !== "ROOM") {
+            return subgraph.writeCalendar(
+              request,
+              loaded,
+              actions,
+              "EVENT_CREATED",
+            );
+          }
           // The room comes second, so a rejected event leaves no room behind.
-          return subgraph.attachRoom(
-            request,
-            loaded,
-            args.id,
-            args.title,
-            loaded.actor,
-          );
+          await subgraph.execute(request, loaded.calendarId, actions);
+          try {
+            return await subgraph.attachRoom(
+              request,
+              loaded,
+              args.id,
+              args.title,
+              loaded.actor,
+              "EVENT_CREATED",
+            );
+          } catch (error) {
+            // The event is already saved; tell subscribers before failing.
+            publish({
+              kind: "EVENT_CREATED",
+              driveId: loaded.driveId,
+              calendarId: loaded.calendarId,
+              at: nowIso(),
+            });
+            throw error;
+          }
         },
       }),
       schema.mutation("calendarUpdateEvent", {
@@ -917,80 +1061,93 @@ export class CalendarApiSubgraph extends Subgraph {
               ? undefined
               : oneOf(args.conference, CONFERENCES, "conference");
           const at = nowIso();
-          const saved = await subgraph.writeCalendar(
-            request,
-            loaded,
-            [
-              Calendar.actions.updateEvent({
-                id: args.id,
-                ...(args.title == null ? {} : { title: args.title }),
-                ...(args.description === undefined
-                  ? {}
-                  : { description: args.description }),
-                ...(args.location === undefined
-                  ? {}
-                  : { location: args.location }),
-                ...(args.startAt == null
-                  ? {}
-                  : { startAt: iso(args.startAt, "startAt") }),
-                ...(args.endAt == null
-                  ? {}
-                  : { endAt: iso(args.endAt, "endAt") }),
-                ...(args.allDay == null ? {} : { allDay: args.allDay }),
-                ...(args.timezone == null ? {} : { timezone: args.timezone }),
-                ...(conference === undefined ? {} : { conference }),
-                ...(args.conferenceUrl === undefined
-                  ? {}
-                  : { conferenceUrl: args.conferenceUrl }),
-                ...(args.color === undefined ? {} : { color: args.color }),
-                ...(args.recurrence === undefined
-                  ? {}
-                  : {
-                      recurrence: args.recurrence
-                        ? oneOf(args.recurrence, RECURRENCES, "recurrence")
-                        : null,
-                    }),
-                ...(args.recurrenceUntil === undefined
-                  ? {}
-                  : {
-                      recurrenceUntil: args.recurrenceUntil
-                        ? iso(args.recurrenceUntil, "recurrenceUntil")
-                        : null,
-                    }),
-                ...(changesGuests
-                  ? {
-                      attendees: subgraph.attendees(
-                        loaded,
-                        args.attendeeIds ?? [],
-                        args.guestEmails ?? [],
-                        event.attendees,
-                      ),
-                    }
-                  : {}),
-                updatedAt: at,
-                allowOverlap: args.allowOverlap ?? true,
-              }),
-              ...(args.reminderMinutes === undefined
-                ? []
-                : [
-                    Calendar.actions.setReminder({
-                      eventId: args.id,
-                      minutesBefore: args.reminderMinutes,
-                      updatedAt: at,
-                    }),
-                  ]),
-            ],
-            "EVENT_UPDATED",
-          );
-          if ((conference ?? event.conference) !== "ROOM" || event.roomId)
-            return saved;
-          return subgraph.attachRoom(
-            request,
-            loaded,
-            args.id,
-            args.title ?? event.title,
-            event.createdBy,
-          );
+          const actions: Actions = [
+            Calendar.actions.updateEvent({
+              id: args.id,
+              ...(args.title == null ? {} : { title: args.title }),
+              ...(args.description === undefined
+                ? {}
+                : { description: args.description }),
+              ...(args.location === undefined
+                ? {}
+                : { location: args.location }),
+              ...(args.startAt == null
+                ? {}
+                : { startAt: iso(args.startAt, "startAt") }),
+              ...(args.endAt == null
+                ? {}
+                : { endAt: iso(args.endAt, "endAt") }),
+              ...(args.allDay == null ? {} : { allDay: args.allDay }),
+              ...(args.timezone == null ? {} : { timezone: args.timezone }),
+              ...(conference === undefined ? {} : { conference }),
+              ...(args.conferenceUrl === undefined
+                ? {}
+                : { conferenceUrl: args.conferenceUrl }),
+              ...(args.color === undefined ? {} : { color: args.color }),
+              ...(args.recurrence === undefined
+                ? {}
+                : {
+                    recurrence: args.recurrence
+                      ? oneOf(args.recurrence, RECURRENCES, "recurrence")
+                      : null,
+                  }),
+              ...(args.recurrenceUntil === undefined
+                ? {}
+                : {
+                    recurrenceUntil: args.recurrenceUntil
+                      ? iso(args.recurrenceUntil, "recurrenceUntil")
+                      : null,
+                  }),
+              ...(changesGuests
+                ? {
+                    attendees: subgraph.attendees(
+                      loaded,
+                      args.attendeeIds ?? [],
+                      args.guestEmails ?? [],
+                      event.attendees,
+                    ),
+                  }
+                : {}),
+              updatedAt: at,
+              allowOverlap: args.allowOverlap ?? true,
+            }),
+            ...(args.reminderMinutes === undefined
+              ? []
+              : [
+                  Calendar.actions.setReminder({
+                    eventId: args.id,
+                    minutesBefore: args.reminderMinutes,
+                    updatedAt: at,
+                  }),
+                ]),
+          ];
+          if ((conference ?? event.conference) !== "ROOM" || event.roomId) {
+            return subgraph.writeCalendar(
+              request,
+              loaded,
+              actions,
+              "EVENT_UPDATED",
+            );
+          }
+          await subgraph.execute(request, loaded.calendarId, actions);
+          try {
+            return await subgraph.attachRoom(
+              request,
+              loaded,
+              args.id,
+              args.title ?? event.title,
+              event.createdBy,
+              "EVENT_UPDATED",
+            );
+          } catch (error) {
+            publish({
+              kind: "EVENT_UPDATED",
+              driveId: loaded.driveId,
+              calendarId: loaded.calendarId,
+              at: nowIso(),
+            });
+            throw error;
+          }
         },
       }),
       schema.mutation("calendarCancelEvent", {
@@ -1061,11 +1218,10 @@ export class CalendarApiSubgraph extends Subgraph {
             eventId: null,
             hostId: loaded.actor,
           });
-          const created = await subgraph.loadRoom(request, {
-            roomId,
-            actorId: args.actorId,
-          });
-          return roomDto(roomId, created.room);
+          const created = await request.clients.read.get(roomId);
+          if (!MeetingRoom.utils.isDocumentOfType(created))
+            throw badInput("That is not a meeting.");
+          return roomDto(roomId, created.state.global);
         },
       }),
       schema.query("calendarRoom", {
@@ -1074,17 +1230,17 @@ export class CalendarApiSubgraph extends Subgraph {
         args: room,
         type: roomType,
         resolve: async ({ args, request, subgraph }) => {
-          const loaded = await subgraph.loadRoom(request, args, false);
-          const present = await idsInCall(loaded.roomId);
-          if (!present) return roomDto(loaded.roomId, loaded.room);
-          return roomDto(loaded.roomId, {
-            ...loaded.room,
-            members: loaded.room.members.filter((member) =>
-              present.has(member.id),
-            ),
-            raisedHands: loaded.room.raisedHands.filter((id) =>
-              present.has(id),
-            ),
+          const { roomId, room: state } = await subgraph.readRoom(
+            request,
+            args,
+            false,
+          );
+          const present = await idsInCall(roomId);
+          if (!present) return roomDto(roomId, state);
+          return roomDto(roomId, {
+            ...state,
+            members: state.members.filter((member) => present.has(member.id)),
+            raisedHands: state.raisedHands.filter((id) => present.has(id)),
           });
         },
       }),
@@ -1143,7 +1299,7 @@ export class CalendarApiSubgraph extends Subgraph {
         args: room,
         type: roomType,
         resolve: async ({ args, request, subgraph }) => {
-          const loaded = await subgraph.loadRoom(request, args);
+          const loaded = await subgraph.loadRoom(request, args, true, false);
           if (!loaded.room.members.some((item) => item.id === loaded.actor)) {
             return roomDto(loaded.roomId, loaded.room);
           }
@@ -1202,7 +1358,7 @@ export class CalendarApiSubgraph extends Subgraph {
         args: { ...room, text: ph.String({ required: true }) },
         type: roomType,
         resolve: async ({ args, request, subgraph }) => {
-          const loaded = await subgraph.loadRoom(request, args);
+          const loaded = await subgraph.loadRoom(request, args, true, false);
           const author = subgraph.participantOf(loaded);
           return subgraph.writeRoom(request, loaded, [
             MeetingRoom.actions.addChatLine({
@@ -1225,17 +1381,24 @@ export class CalendarApiSubgraph extends Subgraph {
         },
         type: roomType,
         resolve: async ({ args, request, subgraph }) => {
-          const loaded = await subgraph.loadRoom(request, args);
+          const loaded = await subgraph.loadRoom(
+            request,
+            args,
+            true,
+            (caller) =>
+              args.participantId != null && !sameId(args.participantId, caller),
+          );
           const id = args.participantId ?? loaded.actor;
-          if (id !== loaded.actor) {
+          if (!sameId(id, loaded.actor)) {
             subgraph.assertHost(loaded);
             if (args.raised)
               throw badInput("You can only raise your own hand.");
           } else subgraph.participantOf(loaded);
+          const targetId = sameId(id, loaded.actor) ? loaded.actor : id;
           return subgraph.writeRoom(request, loaded, [
             args.raised
-              ? MeetingRoom.actions.raiseHand({ id })
-              : MeetingRoom.actions.lowerHand({ id }),
+              ? MeetingRoom.actions.raiseHand({ id: targetId })
+              : MeetingRoom.actions.lowerHand({ id: targetId }),
           ]);
         },
       }),
@@ -1254,8 +1417,17 @@ export class CalendarApiSubgraph extends Subgraph {
               },
             );
           }
-          const loaded = await subgraph.loadRoom(request, args);
-          const participant = subgraph.participantOf(loaded);
+          const {
+            roomId,
+            room: state,
+            caller,
+          } = await subgraph.readRoom(request, args, true);
+          const participant = findById(state.members, caller);
+          if (!participant || state.endedAt) {
+            throw new GraphQLError("Join the meeting first.", {
+              extensions: { code: "NOT_IN_ROOM" },
+            });
+          }
           const canTalk = participant.canVideo || participant.canScreen;
           return {
             url,
@@ -1264,11 +1436,11 @@ export class CalendarApiSubgraph extends Subgraph {
               apiSecret,
               identity: participant.id,
               name: participant.name,
-              room: loaded.roomId,
+              room: roomId,
               canPublish: canTalk,
               expiresInSeconds: PASS_SECONDS,
             }),
-            roomId: loaded.roomId,
+            roomId,
             canTalk,
             expiresInSeconds: PASS_SECONDS,
           };
@@ -1306,13 +1478,14 @@ export class CalendarApiSubgraph extends Subgraph {
     eventId: string,
     title: string,
     hostId: string,
+    kind: CalendarBusKind = "EVENT_UPDATED",
   ) {
     return withLock(`room:${loaded.calendarId}:${eventId}`, async () => {
-      const calendar = await this.findCalendar(request, loaded.driveId);
-      const current = calendar?.state.global.events.find(
-        (event) => event.id === eventId,
-      );
-      if (calendar && current?.roomId) {
+      const calendar = await request.clients.read.get(loaded.calendarId);
+      const current = Calendar.utils.isDocumentOfType(calendar)
+        ? calendar.state.global.events.find((event) => event.id === eventId)
+        : undefined;
+      if (Calendar.utils.isDocumentOfType(calendar) && current?.roomId) {
         return snapshot(
           loaded.driveId,
           loaded.calendarId,
@@ -1335,7 +1508,7 @@ export class CalendarApiSubgraph extends Subgraph {
             allowOverlap: true,
           }),
         ],
-        "EVENT_UPDATED",
+        kind,
       );
     });
   }

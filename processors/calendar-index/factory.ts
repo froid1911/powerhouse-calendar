@@ -1,54 +1,91 @@
 import type {
   IProcessorHostModule,
+  IRelationalDb,
   ProcessorFactoryBuilder,
   ProcessorFilter,
 } from "@powerhousedao/reactor-browser";
 import type { PHDocumentHeader } from "document-model";
-import { CalendarIndex } from "./processor.js";
+import {
+  catchUp,
+  driveResolver,
+  recovery,
+  strictDocumentViewReader,
+} from "./catch-up.js";
+import { CalendarIndex, type TrackedHead } from "./processor.js";
+import type { DB } from "./schema.js";
 
-export const calendarIndexFactoryBuilder: ProcessorFactoryBuilder =
-  (module: IProcessorHostModule) => async (driveHeader: PHDocumentHeader) => {
-    // Create a namespace for the processor and the provided drive id
-    const namespace = CalendarIndex.getNamespace(driveHeader.id);
+const NAMESPACE = CalendarIndex.getNamespace("");
 
-    // Create a namespaced db for the processor
-    const store =
-      await module.relationalDb.createNamespace<CalendarIndex>(namespace);
+let opened: Promise<IRelationalDb<DB>> | undefined;
+/** The store `opened` belongs to: a restart in one process brings a new one. */
+let openedFor: unknown;
+let tracker: Map<string, TrackedHead> | undefined;
 
-    // Only what the index stores: a drive can hold far more of other types,
-    // and every new package version reads its whole history again. Drives are
-    // in it so that deleting one drops the namespace.
+export const calendarIndexFactoryBuilder: ProcessorFactoryBuilder = (
+  module: IProcessorHostModule,
+) => {
+  let pass: ReturnType<typeof recovery> | undefined;
+  return async (driveHeader: PHDocumentHeader) => {
+    if (openedFor !== module.relationalDb) {
+      openedFor = module.relationalDb;
+      opened = undefined;
+      tracker = undefined;
+    }
+    opened ??= module.relationalDb.createNamespace<DB>(NAMESPACE);
+    tracker ??= new Map();
+    const store = await opened;
+
+    // Only calendar and meeting room documents: drive deletions are delivered
+    // to a drive's processors regardless of filter, so listing document-drive
+    // would only bring every unrelated drive operation across all drives.
     const filter: ProcessorFilter = {
       branch: ["main"],
       documentId: ["*"],
-      documentType: [
-        "calendar/calendar",
-        "calendar/meeting-room",
-        "powerhouse/document-drive",
-      ],
+      documentType: ["calendar/calendar", "calendar/meeting-room"],
       // Scope "document" carries DELETE_DOCUMENT and PURGE_DOCUMENT.
       scope: ["global", "document"],
     };
 
-    // The drive id lets the processor drop its namespace on the drive's deletion
+    const hasHostReads =
+      Boolean(module.read) && typeof module.getReadModel === "function";
+    const read = hasHostReads ? strictDocumentViewReader(module) : undefined;
+    const driveOf = hasHostReads ? driveResolver(module) : undefined;
+
     const processor = new CalendarIndex(
-      namespace,
+      NAMESPACE,
       filter,
       store,
       driveHeader.id,
+      { read, driveOf, tracker },
     );
 
-    // Run the processor's migrations. Nothing in the runtime calls this, so
-    // without it the first write hits a database with no tables.
     await processor.initAndUpgrade();
+
+    // Run background catch-up once per package load, started here (not in the
+    // outer builder) so the host has already fixed where live deliveries begin.
+    if (!pass && read) {
+      pass = recovery(
+        "Bringing the calendar index up to date",
+        () => catchUp(store, module.read, read, processor),
+        () => openedFor === module.relationalDb,
+      );
+      pass.run().catch(() => undefined);
+    }
+    processor.refill = pass?.run;
+    processor.retry = pass?.retry;
 
     return [
       {
         processor,
         filter,
-        // It reads each action's input, never a document's state, so a replay
-        // needs none. The switchboard runs such replays before slower ones.
+        // Every package version is a new processor to the host, once per drive.
+        // Starting at `current` avoids replaying the whole operation log for
+        // each drive while background catch-up fills any missed documents.
+        startFrom: "current",
+        // The host runs `operations` replays before slower ones.
         replayState: "operations",
+        id: "calendar-index",
       },
     ];
   };
+};

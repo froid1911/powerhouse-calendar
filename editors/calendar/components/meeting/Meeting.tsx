@@ -21,7 +21,11 @@ import {
   type CallEnd,
 } from "../../lib/livekit.js";
 import { formatTime } from "../../lib/schedule.js";
-import { messageOf, type Calendar } from "../../lib/use-calendar.js";
+import {
+  isPageHidden,
+  messageOf,
+  type Calendar,
+} from "../../lib/use-calendar.js";
 import { useNow } from "../../lib/use-now.js";
 import { Icon } from "../icons.js";
 import { Button, IconButton, Notice, Spinner, useDismiss } from "../ui.js";
@@ -42,12 +46,65 @@ const ENDS: Record<CallEnd | "left", string> = {
 
 const ROOM_REFRESH_MS = 8000;
 
+/**
+ * Decides whether a meeting should stay subscribed to room events (`active`)
+ * and whether it needs periodic lobby polling (`poll`). In-call presence comes
+ * from LiveKit and the post-call screen needs neither.
+ */
+export function roomSyncMode(state: {
+  inCall: boolean;
+  end: CallEnd | "left" | null;
+  joining: boolean;
+}): { active: boolean; poll: boolean } {
+  const active = !state.end || state.joining;
+  return { active, poll: active && !state.inCall };
+}
+
+/**
+ * Polls the room while the lobby is visible, skipping ticks while hidden or
+ * while a previous poll is still in flight, and refreshing when the tab
+ * returns to the foreground.
+ */
+export function startLobbyPoll(
+  pollNow: () => Promise<void>,
+  options: {
+    refreshMs?: number;
+    isHidden?: () => boolean;
+  } = {},
+): () => void {
+  const refreshMs = options.refreshMs ?? ROOM_REFRESH_MS;
+  const hidden = options.isHidden ?? isPageHidden;
+  let inFlight = false;
+  const pollOnce = () => {
+    if (hidden() || inFlight) return;
+    inFlight = true;
+    void pollNow().finally(() => {
+      inFlight = false;
+    });
+  };
+  const timer = setInterval(pollOnce, refreshMs);
+  if (typeof document !== "undefined")
+    document.addEventListener("visibilitychange", pollOnce);
+  return () => {
+    clearInterval(timer);
+    if (typeof document !== "undefined")
+      document.removeEventListener("visibilitychange", pollOnce);
+  };
+}
+
 /** The room document of a meeting, kept current. */
-function useRoom(api: CalendarApi | null, roomId: string) {
+function useRoom(
+  api: CalendarApi | null,
+  roomId: string,
+  active: boolean,
+  poll: boolean,
+) {
   const [room, setRoom] = useState<CalendarRoom | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const loadRef = useRef<() => Promise<void>>(() => Promise.resolve());
+
   useEffect(() => {
-    if (!api) return;
+    if (!api || !active) return;
     let current = true;
     let asked = 0;
     let shown = 0;
@@ -65,19 +122,25 @@ function useRoom(api: CalendarApi | null, roomId: string) {
         if (current) setError(messageOf(cause));
       }
     };
+    loadRef.current = load;
     void load();
     const unsubscribe = api.subscribe((change) => {
       if (change.roomId === roomId || change.kind === "RECONNECTED")
         void load();
     });
-    // Nobody announces a lost connection, so the list of people is asked for.
-    const timer = setInterval(() => void load(), ROOM_REFRESH_MS);
     return () => {
       current = false;
       unsubscribe();
-      clearInterval(timer);
     };
-  }, [api, roomId]);
+  }, [api, roomId, active]);
+
+  // Lobby presence only: nobody announces a lost connection before joining
+  // LiveKit, so ask for the room while the lobby is visible.
+  useEffect(() => {
+    if (!api || !active || !poll) return;
+    return startLobbyPoll(() => loadRef.current());
+  }, [api, roomId, active, poll]);
+
   return { room, setRoom, error };
 }
 
@@ -95,12 +158,14 @@ export function Meeting({
   onMinimize?: () => void;
 }) {
   const { api, identity, me, features, notify, meetingLink } = calendar;
-  const { room, setRoom, error } = useRoom(api, roomId);
   const call = useCall();
   const [joining, setJoining] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
   const [left, setLeft] = useState(false);
   const inCall = call.roomId === roomId && call.status !== "idle";
+  const end = left ? "left" : call.roomId === roomId ? call.end : null;
+  const { active, poll } = roomSyncMode({ inCall, end, joining });
+  const { room, setRoom, error } = useRoom(api, roomId, active, poll);
 
   const change = useCallback(
     async (
@@ -206,7 +271,6 @@ export function Meeting({
     );
   }
 
-  const end = left ? "left" : call.roomId === roomId ? call.end : null;
   if (end && !joining) {
     return (
       <Centered>

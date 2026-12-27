@@ -1,4 +1,8 @@
-import type { IRelationalDb } from "@powerhousedao/shared/processors";
+import {
+  namespaceSchemaOf,
+  type IRelationalDb,
+} from "@powerhousedao/shared/processors";
+import { sql } from "kysely";
 
 export async function up(db: IRelationalDb<any>): Promise<void> {
   await db.schema
@@ -6,8 +10,15 @@ export async function up(db: IRelationalDb<any>): Promise<void> {
     .addColumn("document_id", "varchar(255)", (col) => col.primaryKey())
     .addColumn("document_type", "varchar(255)", (col) => col.notNull())
     .addColumn("updated_at", "varchar(32)", (col) => col.notNull())
+    .addColumn("head_operation_index", "integer")
     .ifNotExists()
     .execute();
+  // An index from an older version has no head_operation_index column yet.
+  const schema = namespaceSchemaOf(db as never);
+  const documents = sql.table(schema ? `${schema}.documents` : "documents");
+  await sql`alter table ${documents} add column if not exists head_operation_index integer`.execute(
+    db as never,
+  );
   await db.schema
     .createTable("calendars")
     .addColumn("calendar_id", "varchar(255)", (col) => col.primaryKey())

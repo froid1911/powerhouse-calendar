@@ -45,6 +45,7 @@ describe("CalendarIndex", () => {
         document_id: "doc-1",
         document_type: "powerhouse/document-drive",
         updated_at: "2024-01-01T00:00:00.000Z",
+        head_operation_index: -1,
       },
     ]);
   });

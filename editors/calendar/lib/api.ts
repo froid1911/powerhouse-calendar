@@ -211,8 +211,30 @@ export function useGraphqlBase(): string | null {
 
 type Variables = Record<string, unknown>;
 
+const SSE_RETRY_MIN_MS = 1_500;
+const SSE_RETRY_MAX_MS = 30_000;
+
+function waitUntilVisible(stopped: Promise<void>): Promise<void> {
+  if (typeof document === "undefined" || !document.hidden)
+    return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const done = () => {
+      document.removeEventListener("visibilitychange", onChange);
+      resolve();
+    };
+    const onChange = () => {
+      if (!document.hidden) done();
+    };
+    document.addEventListener("visibilitychange", onChange);
+    void stopped.then(done);
+  });
+}
+
 export class CalendarApi {
   private readonly endpoint: string;
+  private cachedFeatures: Promise<CalendarFeatures> | null = null;
+  private readonly listeners = new Set<(change: CalendarChange) => void>();
+  private stopStream: (() => void) | null = null;
 
   constructor(
     graphqlBase: string,
@@ -316,8 +338,16 @@ export class CalendarApi {
     );
   }
 
-  features(): Promise<CalendarFeatures> {
-    return this.call(`query { calendarFeatures { live checksIdentity } }`);
+  features(fresh = false): Promise<CalendarFeatures> {
+    if (!fresh && this.cachedFeatures) return this.cachedFeatures;
+    const pending = this.call<CalendarFeatures>(
+      `query { calendarFeatures { live checksIdentity } }`,
+    );
+    this.cachedFeatures = pending;
+    pending.catch(() => {
+      if (this.cachedFeatures === pending) this.cachedFeatures = null;
+    });
+    return pending;
   }
 
   get(): Promise<CalendarSnapshot> {
@@ -530,18 +560,39 @@ export class CalendarApi {
 
   /**
    * Calls `onChange` whenever the calendar or a room changes, and once after
-   * each reconnect, for what happened in between. Returns the unsubscribe.
+   * each reconnect, for what happened in between. Multiple subscribers on one
+   * `CalendarApi` share a single SSE connection. Returns the unsubscribe.
    */
   subscribe(onChange: (change: CalendarChange) => void): () => void {
+    this.listeners.add(onChange);
+    if (!this.stopStream) this.stopStream = this.openStream();
+    return () => {
+      this.listeners.delete(onChange);
+      if (this.listeners.size === 0) {
+        this.stopStream?.();
+        this.stopStream = null;
+      }
+    };
+  }
+
+  private emit(change: CalendarChange): void {
+    for (const listener of [...this.listeners]) listener(change);
+  }
+
+  private openStream(): () => void {
     let stopped = false;
+    const isStopped = () => stopped;
     let dropped = false;
+    let retryMs = SSE_RETRY_MIN_MS;
     let signalStop: () => void = () => undefined;
     const stoppedPromise = new Promise<void>((resolve) => {
       signalStop = resolve;
     });
     let controller: AbortController | undefined;
     const connect = async () => {
-      while (!stopped) {
+      while (!isStopped()) {
+        await waitUntilVisible(stoppedPromise);
+        if (isStopped()) break;
         controller = new AbortController();
         try {
           const response = await fetch(`${this.endpoint}/stream`, {
@@ -555,7 +606,8 @@ export class CalendarApi {
           });
           if (!response.ok || !response.body)
             throw new Error(String(response.status));
-          if (dropped) onChange({ kind: "RECONNECTED", roomId: null });
+          retryMs = SSE_RETRY_MIN_MS;
+          if (dropped) this.emit({ kind: "RECONNECTED", roomId: null });
           dropped = false;
           const reader = response.body
             .pipeThrough(new TextDecoderStream())
@@ -581,20 +633,27 @@ export class CalendarApi {
                   data?: { calendarEvents?: CalendarChange };
                 };
                 if (parsed.data?.calendarEvents)
-                  onChange(parsed.data.calendarEvents);
+                  this.emit(parsed.data.calendarEvents);
               } catch {
                 // Keepalive or partial frame.
               }
             }
           }
         } catch {
-          // Retry a dropped stream after a short pause.
+          // Retry a dropped stream with backoff, paused while the tab is hidden.
         }
+        if (isStopped()) break;
         dropped = true;
+        const wait = retryMs;
+        retryMs = Math.min(retryMs * 2, SSE_RETRY_MAX_MS);
+        let timer: ReturnType<typeof setTimeout> | undefined;
         await Promise.race([
-          new Promise((resolve) => setTimeout(resolve, 1500)),
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, wait);
+          }),
           stoppedPromise,
         ]);
+        if (timer !== undefined) clearTimeout(timer);
       }
     };
     void connect();

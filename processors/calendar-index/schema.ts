@@ -2,6 +2,7 @@ export interface DocumentsTable {
   document_id: string;
   document_type: string;
   updated_at: string;
+  head_operation_index: number | null;
 }
 
 export interface CalendarsTable {

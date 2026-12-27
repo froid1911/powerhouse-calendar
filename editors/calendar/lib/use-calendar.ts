@@ -19,6 +19,66 @@ import { useIdentity, type Identity } from "./identity.js";
 
 /** Catches changes that reach the document without the API, such as another tool's. */
 const REFRESH_MS = 60_000;
+/** Prevents back-to-back visibilitychange + focus events from fetching twice. */
+const PASSIVE_COOLDOWN_MS = 2_000;
+
+export function isPageHidden(): boolean {
+  return typeof document !== "undefined" && document.hidden;
+}
+
+/**
+ * Starts live updates and passive fallback polling for a calendar while
+ * pausing passive polls when the tab is hidden and coalescing visibilitychange
+ * and focus bursts. Returns the cleanup function.
+ */
+export function startCalendarSync(
+  api: Pick<CalendarApi, "subscribe">,
+  refreshNow: () => Promise<void>,
+  options: {
+    refreshMs?: number;
+    cooldownMs?: number;
+    isHidden?: () => boolean;
+    now?: () => number;
+  } = {},
+): () => void {
+  const refreshMs = options.refreshMs ?? REFRESH_MS;
+  const cooldownMs = options.cooldownMs ?? PASSIVE_COOLDOWN_MS;
+  const hidden = options.isHidden ?? isPageHidden;
+  const now = options.now ?? Date.now;
+  let pending = 0;
+  let lastTriggerAt = -Infinity;
+
+  const trigger = (passive: boolean) => {
+    if (passive) {
+      if (hidden()) return;
+      if (pending > 0 || now() - lastTriggerAt < cooldownMs) return;
+    }
+    lastTriggerAt = now();
+    pending += 1;
+    void refreshNow().finally(() => {
+      pending -= 1;
+    });
+  };
+
+  trigger(false);
+  const unsubscribe = api.subscribe((change) => {
+    if (change.kind !== "ROOM_UPDATED") trigger(false);
+  });
+  const timer = setInterval(() => trigger(true), refreshMs);
+  const onVisible = () => trigger(true);
+  if (typeof window !== "undefined")
+    window.addEventListener("focus", onVisible);
+  if (typeof document !== "undefined")
+    document.addEventListener("visibilitychange", onVisible);
+  return () => {
+    unsubscribe();
+    clearInterval(timer);
+    if (typeof window !== "undefined")
+      window.removeEventListener("focus", onVisible);
+    if (typeof document !== "undefined")
+      document.removeEventListener("visibilitychange", onVisible);
+  };
+}
 
 export type Calendar = {
   api: CalendarApi | null;
@@ -66,9 +126,16 @@ export function useCalendar(): Calendar {
   );
 
   const load = useCallback(
-    async (from: CalendarApi, isCurrent: () => boolean) => {
+    async (
+      from: CalendarApi,
+      isCurrent: () => boolean,
+      freshFeatures = false,
+    ) => {
       try {
-        const [next, offers] = await Promise.all([from.get(), from.features()]);
+        const [next, offers] = await Promise.all([
+          from.get(),
+          from.features(freshFeatures),
+        ]);
         if (!isCurrent()) return;
         setSnapshot(next);
         setFeatures(offers);
@@ -102,23 +169,16 @@ export function useCalendar(): Calendar {
     const refresh = () => {
       asked += 1;
       const request = asked;
-      void load(api, () => {
+      return load(api, () => {
         if (!current || request < shown) return false;
         shown = request;
         return true;
       });
     };
-    refresh();
-    const unsubscribe = api.subscribe((change) => {
-      if (change.kind !== "ROOM_UPDATED") refresh();
-    });
-    const timer = setInterval(refresh, REFRESH_MS);
-    window.addEventListener("focus", refresh);
+    const stop = startCalendarSync(api, refresh);
     return () => {
       current = false;
-      unsubscribe();
-      clearInterval(timer);
-      window.removeEventListener("focus", refresh);
+      stop();
     };
   }, [api, load]);
 
@@ -170,7 +230,7 @@ export function useCalendar(): Calendar {
     reload: () => {
       if (!api) return;
       setStatus("loading");
-      void load(api, () => true);
+      void load(api, () => true, true);
     },
     notify,
     meetingLink,
