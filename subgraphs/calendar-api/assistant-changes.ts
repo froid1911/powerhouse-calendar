@@ -439,7 +439,7 @@ async function planAdd(args: Args, ctx: AssistantContext): Promise<Plan> {
       ...(repeats ? [{ label: "Repeats", after: upper(repeats) }] : []),
       {
         label: "People",
-        after: `${people.map(nameOf).join(", ")}. ${isAlone ? "You are put down as coming; everybody else answers in the Calendar" : "Each of them answers in the Calendar"}.`,
+        after: `${people.map(nameOf).join(", ")}. ${isAlone ? "You are put down as coming; everybody else can say in the Calendar whether they come" : "Each of them can say in the Calendar whether they come"}.`,
       },
       ...busyLines(
         calendar,
@@ -953,18 +953,16 @@ const PEOPLE = { type: "array", items: { type: "string" } };
 const SHARED = {
   all_day: { type: "boolean" },
   last_day: text("Only if it ends on another day"),
-  call: {
-    type: "string",
-    enum: ["online room", "none"],
-    description:
-      "Only if somebody said so. Usually a room of its own, where video calls are set up",
-  },
   reminder: {
     type: "string",
     enum: REMINDERS,
     description: `Minutes before; ${USUAL_REMINDER} if nobody says`,
   },
 };
+
+const callOf = (description: string) => ({
+  call: { type: "string", enum: ["online room", "none"], description },
+});
 
 const KINDS = [
   {
@@ -989,6 +987,9 @@ const KINDS = [
       notes: text("An agenda, if somebody gave one"),
       repeat: { type: "string", enum: REPEAT_WORDS },
       repeat_until: text("The last day of its repeats, if it has one"),
+      ...callOf(
+        "Leave it out: the meeting then has an online room that its people join. none only if somebody says that they meet in person or want no call",
+      ),
       ...SHARED,
     },
     required: ["title", "day", "people"],
@@ -1018,6 +1019,7 @@ const KINDS = [
       place: text('Its new place, or "none"'),
       repeat: { type: "string", enum: [...REPEAT_WORDS, NEVER] },
       repeat_until: text(`The last day of its repeats, or "${NEVER}"`),
+      ...callOf("Only if somebody said so"),
       ...SHARED,
     },
     required: ["meeting"],

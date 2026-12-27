@@ -325,9 +325,10 @@ const INSTRUCTIONS = `This is the shared calendar of a team: meetings with their
 - Days and times are those of the calendar's time zone, which every answer names. Say the zone with a time. Take weekday and date together from the tools; never work them out yourself. Weeks start on Monday.
 - listMeetings for what is on; getMeeting for one, with notes and answers; freeTimes for when people can meet; changedMeetings for what is new; calendarInfo for members, working hours and the time zone.
 - To add a meeting you need its title, day, start, length or end (or that it lasts all day), and who takes part. Ask for whatever nobody said, in one question. Never make up a time, a length or a person. People are the calendar's members, by name. Who asks takes part only if they say so, or if it is clear from their words.
+- A new meeting has its own online room, which all its people can join from the card once it is added. That is what people expect: turn it off only if somebody says that they meet in person or want no call.
 - To change or cancel a meeting, find it first and use its ref. A repeating meeting is one meeting: every change is for all of its dates, and a single date can't be moved or cancelled alone. Say that before you propose it.
 - If the card says that somebody is busy then, say so, and offer another time from freeTimes.
-- You only propose: a person says yes on the card. Afterwards the card says what was stored. The Calendar writes to nobody: members see a meeting in the app.
+- You only propose: a person says yes on the card, and it is done at once, whatever its people answer later. Afterwards the card says what was stored, with the way into the call. The Calendar writes to nobody: members see a meeting in the app.
 - Only people do these in the Calendar: invite guests from outside by mail, put in the link of another call, change notes, delete for good, join a call, and settings, members and working hours. Addresses, links and what is said in a meeting's room aren't here: say that they are in the Calendar.`;
 
 const DAY = "A day, as 2026-12-31";
