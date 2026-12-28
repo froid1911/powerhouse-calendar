@@ -1,7 +1,8 @@
 /**
- * A timer that keeps its time in a hidden tab. Browsers let a page's own
- * timers run once a minute there, and a guest who isn't heard of for 15
- * seconds is off the waiting list. A worker's timers go on.
+ * A timer that keeps its time in a hidden tab. Browsers slow a page's own
+ * timers there, down to one a minute, and a guest who isn't heard of for 15
+ * seconds is off the waiting list. A worker's timers go on. Chrome spares the
+ * page's timers when a request lies between them, but nobody promises that.
  */
 export type After = (ms: number, run: () => void) => () => void;
 

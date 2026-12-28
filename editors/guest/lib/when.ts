@@ -49,7 +49,9 @@ export function when(card: Card, now = new Date()): string | null {
 export function opens({ startsAt, allDay }: Card, now = new Date()): string {
   if (!startsAt) return "Come back when it starts.";
   if (allDay) return "Come back on that day.";
-  const at = addMinutes(new Date(startsAt), -OPENS_BEFORE);
-  const on = dayName(at, now);
-  return `You can ask to join from ${on === "Today" ? "" : `${on.replace("Tomorrow", "tomorrow")}, `}${formatTime(at)}.`;
+  const start = new Date(startsAt);
+  const at = addMinutes(start, -OPENS_BEFORE);
+  // The day of the meeting stands beside this already.
+  const day = isSameDay(at, start) ? "" : `${dayName(at, now)}, `;
+  return `You can ask to join from ${day.replace(/^To/, "to")}${formatTime(at)}.`;
 }

@@ -32,6 +32,7 @@ it("shows the dates of an all-day event, wherever one is", () => {
 it("says from when on one can ask", () => {
   const text = opens(card(at(2, 15), at(2, 16)), now);
   expect(text).toMatch(/^You can ask to join from (14:30|2:30.PM)\.$/);
-  expect(opens(card(at(3, 9), at(3, 10)), now)).toContain("from tomorrow, ");
+  expect(opens(card(at(4, 9), at(4, 10)), now)).toMatch(/from 0?8:30/);
+  expect(opens(card(at(4, 0), at(4, 1)), now)).toContain("from tomorrow, ");
   expect(opens(card(at(9, 0), null, true), now)).toBe("Come back on that day.");
 });

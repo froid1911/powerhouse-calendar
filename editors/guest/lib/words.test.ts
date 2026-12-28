@@ -36,7 +36,7 @@ it("says when an early guest can come back", () => {
   expect(
     messageOfView({ at: "closed", why: "EARLY", card, wasIn: false }, now)
       ?.text,
-  ).toMatch(/^The meeting is tomorrow, .+ You can ask to join from tomorrow, /);
+  ).toMatch(/^The meeting is tomorrow, .+ You can ask to join from \S+/);
 });
 
 it("offers to ask again, or to go back in without asking", () => {

@@ -378,6 +378,8 @@ export function InCall({
   const handUp = room.raisedHands.includes(myId);
   const unread = panel === "chat" ? 0 : Math.max(0, room.chat.length - seen);
   const canShare = "getDisplayMedia" in (navigator.mediaDevices ?? {});
+  // The small browser of a mail program has none: one can only listen there.
+  const canTalk = "getUserMedia" in (navigator.mediaDevices ?? {});
 
   // Says who came and who left.
   useEffect(() => {
@@ -420,6 +422,7 @@ export function InCall({
         return;
       if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey)
         return;
+      if (!canTalk) return;
       if (event.key === "d") {
         event.preventDefault();
         void setMicrophone(!getCall().micOn);
@@ -430,7 +433,7 @@ export function InCall({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [settings]);
+  }, [settings, canTalk]);
 
   const copyLink = () => {
     if (!link) return;
@@ -472,7 +475,7 @@ export function InCall({
                 Turn on sound
               </Button>
             )}
-            <CallWarnings call={call} />
+            {canTalk && <CallWarnings call={call} />}
             {call.error && (
               <div className="pointer-events-auto flex items-center rounded-xl bg-(--cal-raised) pl-1 shadow-(--cal-shadow)">
                 <Notice>{call.error}</Notice>
@@ -559,27 +562,31 @@ export function InCall({
           )}
         </p>
         <div className="flex items-center gap-2.5 max-sm:gap-1! max-sm:justify-center! max-sm:flex-wrap!">
-          <RoundButton
-            icon={call.micOn ? "mic" : "micOff"}
-            label={
-              call.micOn
-                ? "Turn off microphone (Ctrl+D)"
-                : "Turn on microphone (Ctrl+D)"
-            }
-            data-call-mic={call.micOn || undefined}
-            off={!call.micOn}
-            onClick={() => void setMicrophone(!call.micOn)}
-          />
-          <RoundButton
-            icon={call.cameraOn ? "video" : "videoOff"}
-            label={
-              call.cameraOn
-                ? "Turn off camera (Ctrl+E)"
-                : "Turn on camera (Ctrl+E)"
-            }
-            off={!call.cameraOn}
-            onClick={() => void setCamera(!call.cameraOn)}
-          />
+          {canTalk && (
+            <>
+              <RoundButton
+                icon={call.micOn ? "mic" : "micOff"}
+                label={
+                  call.micOn
+                    ? "Turn off microphone (Ctrl+D)"
+                    : "Turn on microphone (Ctrl+D)"
+                }
+                data-call-mic={call.micOn || undefined}
+                off={!call.micOn}
+                onClick={() => void setMicrophone(!call.micOn)}
+              />
+              <RoundButton
+                icon={call.cameraOn ? "video" : "videoOff"}
+                label={
+                  call.cameraOn
+                    ? "Turn off camera (Ctrl+E)"
+                    : "Turn on camera (Ctrl+E)"
+                }
+                off={!call.cameraOn}
+                onClick={() => void setCamera(!call.cameraOn)}
+              />
+            </>
+          )}
           {canShare && (
             <RoundButton
               icon="screen"

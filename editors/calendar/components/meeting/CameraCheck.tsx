@@ -117,7 +117,7 @@ export function CameraCheck({
           onClose={() => showSettings(false)}
         />
       )}
-      <div className={`mt-3 flex flex-wrap gap-2 ${devicesClass}`}>
+      <div className={`mt-3 flex flex-wrap gap-2 ${devicesClass}`.trimEnd()}>
         {picker("audioinput", "Microphone", microphone, (microphone) =>
           voiceOptions.set({ microphone }),
         )}

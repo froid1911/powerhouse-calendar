@@ -294,6 +294,8 @@ export function nextEventId(): string {
 
 export function initials(name: string): string {
   const words = name
+    // The server says so of somebody who came with a link.
+    .replace(/ \(guest\)$/, "")
     .replace(/@.*/, "")
     .split(/[\s._-]+/)
     .filter(Boolean);

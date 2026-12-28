@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CalendarEvent } from "./api.js";
-import { dateOf, entryAt } from "./schedule.js";
+import { dateOf, entryAt, initials } from "./schedule.js";
 
 const event = (more: Partial<CalendarEvent> = {}) =>
   ({
@@ -48,5 +48,13 @@ describe("a link to an event", () => {
       endAt: "2027-03-02T00:00:00.000Z",
     });
     expect(dateOf(entryAt(day, "2027-03-08", NOW)!)).toBe("2027-03-08");
+  });
+});
+
+describe("initials", () => {
+  it("are those of the name, not of what the server adds to a guest's", () => {
+    expect(initials("Anna Guest (guest)")).toBe("AG");
+    expect(initials("Anna (guest)")).toBe("A");
+    expect(initials("Olive")).toBe("O");
   });
 });
