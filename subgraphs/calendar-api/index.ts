@@ -42,6 +42,7 @@ import {
 import { Door, type GuestsDeps } from "./guests/door.js";
 import { readOnce, type Reads } from "./guests/link-state.js";
 import { memberName } from "./guests/names.js";
+import { openPage } from "./guests/page.js";
 import { GUEST_PAGE, openDoor } from "./guests/routes.js";
 import { isGuestId } from "./guests/secrets.js";
 import {
@@ -290,7 +291,8 @@ export class CalendarApiSubgraph extends Subgraph {
     await super.onSetup();
     offerAssistant();
     try {
-      this.routes = openDoor(this.http, this.door);
+      this.routes = [openPage(this.http)];
+      this.routes.push(...openDoor(this.http, this.door));
     } catch (error) {
       console.warn("[calendar-api] guests can't join calls", error);
     }
@@ -305,6 +307,7 @@ export class CalendarApiSubgraph extends Subgraph {
   override async onDisconnect(): Promise<void> {
     for (const route of this.routes ?? []) route.dispose();
     this.routes = [];
+    this.guestDoor?.stop();
     this.guestTeam?.stop();
     this.callKeeper?.stop();
     await super.onDisconnect();

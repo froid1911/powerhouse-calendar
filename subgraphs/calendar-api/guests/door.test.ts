@@ -496,6 +496,45 @@ describe("leaving", () => {
     expect(await knock("Anna", { key })).toMatchObject({ state: "WAITING" });
   });
 
+  describe("because the page closes", () => {
+    const close = (key: string) => world.ask("leave", { key, closing: true });
+
+    it("they have left after 20 seconds, also from the call", async () => {
+      const { key, id } = await letIn();
+      expect(await close(key)).toEqual({ status: 204 });
+      expect(inside()).toContain(id);
+      await world.seconds(21);
+      expect(inside()).not.toContain(id);
+      expect(await state(key)).toEqual({ status: 200, state: "LEFT" });
+    });
+
+    it("they stay when it was only loading again", async () => {
+      const { key } = await letIn();
+      const { key: waits = "" } = await knock("Bea");
+      await close(key);
+      await close(waits);
+      await world.seconds(5);
+      expect(await state(key)).toMatchObject({ state: "IN" });
+      expect(await knock("Bea", { key: waits })).toMatchObject({
+        state: "WAITING",
+      });
+      await world.seconds(30);
+      expect(await state(key)).toMatchObject({ state: "IN" });
+      expect(await state(waits)).toMatchObject({ state: "WAITING" });
+    });
+
+    it("they have left once, though it closes twice", async () => {
+      const { key } = await letIn();
+      await close(key);
+      await world.seconds(3);
+      await close(key);
+      await world.seconds(19);
+      expect((await guests()).map(({ state }) => state)).toEqual(["IN"]);
+      await world.seconds(2);
+      expect(await guests()).toEqual([]);
+    });
+  });
+
   it("says nothing about a key that nobody has", async () => {
     for (const key of ["A".repeat(43), "x", null, { a: 1 }]) {
       expect(await world.ask("leave", { key })).toEqual({ status: 204 });

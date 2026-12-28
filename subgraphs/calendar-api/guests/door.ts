@@ -58,6 +58,8 @@ const SHARED_FOR = 5000;
 const SEEN_EVERY = 5000;
 const PASS_SECONDS = 120;
 const MOST_LINES = 200;
+/** A page that closes may only be loading again, and then it asks at once. */
+const COMES_BACK = 20_000;
 
 const refuse = (
   status: number,
@@ -113,12 +115,25 @@ export class Door {
     { at: number; hall: Promise<Hall> }
   >();
   private readonly looks = new Map<string, Promise<LinkState>>();
+  /** Visits whose page has closed, until they count as left. */
+  private readonly closing = new Map<string, ReturnType<typeof setTimeout>>();
 
   constructor(private readonly deps: GuestsDeps) {}
 
   /** Something was changed here, so nobody gets an answer from before. */
   forget(linkId: string): void {
     this.halls.delete(linkId);
+  }
+
+  stop(): void {
+    for (const timer of this.closing.values()) clearTimeout(timer);
+    this.closing.clear();
+  }
+
+  /** They ask for something, so their page is there. */
+  private isHere(visitId: string): void {
+    clearTimeout(this.closing.get(visitId));
+    this.closing.delete(visitId);
   }
 
   async look(input: { link?: unknown }): Promise<Reply> {
@@ -159,6 +174,7 @@ export class Door {
 
     const before = await visitOf(db, input.key);
     if (before?.link.room_id === link.room_id) {
+      this.isHere(before.visit.id);
       const visit = stateOf(before.visit, now);
       // A "no" counts until the call ends, and a "yes" too.
       if (visit === "REFUSED" || visit === "REMOVED")
@@ -207,6 +223,7 @@ export class Door {
     const found = await visitOf(db, input.key);
     if (!found) return GONE;
     const { visit, link } = found;
+    this.isHere(visit.id);
     const now = Date.now();
     const state = stateOf(visit, now);
     if (state === "REFUSED" || state === "REMOVED")
@@ -237,6 +254,7 @@ export class Door {
     const { visit, link } = found;
     const now = Date.now();
     const state = stateOf(visit, now);
+    this.isHere(visit.id);
     if (state !== "IN") return { status: 409, body: { state } };
     if (!this.byVisit.allows(visit.id, now)) return slowDown();
     const meeting = await linkState(link, this.deps.checks, now);
@@ -270,21 +288,41 @@ export class Door {
     };
   }
 
-  async leave(input: { key?: unknown }): Promise<Reply> {
+  /**
+   * `closing` is said by a page that goes away, and no browser says whether it
+   * loads again: they have left unless they ask for something soon.
+   */
+  async leave(input: { key?: unknown; closing?: unknown }): Promise<Reply> {
     const db = await this.deps.db();
     const found = await visitOf(db, input.key);
-    if (found) {
-      const { visit, link } = found;
-      const left = await move(db, visit.id, ["WAITING", "IN"], {
-        state: "LEFT",
-        hand: false,
-      });
-      if (left) {
-        tellRoom(link);
-        if (visit.state === "IN") await removeFromCall(link.room_id, visit.id);
-      }
-    }
+    if (!found) return { status: 204 };
+    const { visit, link } = found;
+    this.isHere(visit.id);
+    if (input.closing === true) {
+      const timer = setTimeout(() => {
+        this.closing.delete(visit.id);
+        this.goodbye(db, visit, link).catch(() => {
+          console.warn("[calendar-api] couldn't note that a guest left");
+        });
+      }, COMES_BACK);
+      timer.unref();
+      this.closing.set(visit.id, timer);
+    } else await this.goodbye(db, visit, link);
     return { status: 204 };
+  }
+
+  private async goodbye(
+    db: Db,
+    visit: GuestVisit,
+    link: GuestLink,
+  ): Promise<void> {
+    const left = await move(db, visit.id, ["WAITING", "IN"], {
+      state: "LEFT",
+      hand: false,
+    });
+    if (!left) return;
+    tellRoom(link);
+    await removeFromCall(link.room_id, visit.id);
   }
 
   private hall(link: GuestLink): Promise<Hall> {
