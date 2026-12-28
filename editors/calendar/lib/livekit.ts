@@ -24,8 +24,8 @@ export type CallEnd = "ended" | "removed" | "elsewhere" | "lost";
 
 export type CallState = {
   status: "idle" | "connecting" | "connected" | "reconnecting";
-  /** The video server didn't answer yet, and is asked again. */
-  waiting: boolean;
+  /** What is said while another try follows, or null. */
+  waiting: string | null;
   roomId: string | null;
   title: string;
   people: Person[];
@@ -45,7 +45,7 @@ const REACTION_MS = 4000;
 
 const IDLE: CallState = {
   status: "idle",
-  waiting: false,
+  waiting: null,
   roomId: null,
   title: "",
   people: [],
@@ -190,14 +190,14 @@ export async function connectCall(options: JoinOptions): Promise<void> {
     const livekit = await loadLiveKit();
     await keepTrying(
       options.pass,
-      (pass) => openRoom(livekit, pass, options, left),
-      { left, waiting: () => set({ waiting: true }) },
+      (pass, open) => openRoom(livekit, pass, open, options, left),
+      { left, waiting: (waiting) => set({ waiting }) },
     );
   } catch (error) {
     if (!left.aborted) set(IDLE);
     throw error;
   }
-  set({ status: "connected", waiting: false });
+  set({ status: "connected", waiting: null });
   refresh();
   if (options.micOn) await setMicrophone(true);
   // Another call may have begun while the microphone started.
@@ -208,6 +208,7 @@ export async function connectCall(options: JoinOptions): Promise<void> {
 async function openRoom(
   livekit: typeof LiveKit,
   pass: Pass,
+  open: number,
   options: JoinOptions,
   left: AbortSignal,
 ): Promise<void> {
@@ -291,7 +292,9 @@ async function openRoom(
       set({ ...IDLE, roomId: options.roomId, title: options.title, end });
     });
   try {
-    await joined.connect(pass.url, pass.token);
+    await joined.connect(pass.url, pass.token, {
+      peerConnectionTimeout: open,
+    });
     if (left.aborted) throw new CallCancelled();
     opened = true;
   } catch (error) {

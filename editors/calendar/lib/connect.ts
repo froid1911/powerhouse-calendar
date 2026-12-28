@@ -1,11 +1,24 @@
 /**
  * Getting into a call. A video server that restarts is back within seconds,
- * so the first failure isn't the end, and what is said at the end is what
- * went wrong.
+ * and one whose relay doesn't take every connection takes the next one. So
+ * the first failure isn't the end, and what is said at the end is what went
+ * wrong.
  */
 
-/** How long after each failed try the next one comes. */
-export const TRY_AGAIN_MS = [1000, 3000, 6000];
+/**
+ * The tries: how long each waits for the way of sound and picture, and how
+ * long after it the next one comes when the server didn't answer. A good way
+ * is open within a second or two, so the first tries don't wait long for it;
+ * the last ones do, for a slow phone.
+ */
+export const TRIES = [
+  { open: 4000, pause: 1000 },
+  { open: 4000, pause: 2000 },
+  { open: 6000, pause: 3000 },
+  { open: 8000, pause: 4000 },
+  { open: 10_000, pause: 5000 },
+  { open: 15_000, pause: 0 },
+];
 
 /** The reader left while the call was still being connected. */
 export class CallCancelled extends Error {
@@ -14,11 +27,16 @@ export class CallCancelled extends Error {
   }
 }
 
+type Problem = {
+  text: string;
+  /** What is said while it is tried again, or null when that can't help. */
+  meanwhile: string | null;
+  /** The server answers. Only the way for sound and picture is closed. */
+  answers?: boolean;
+};
+
 /** What went wrong, in words, and whether another try can help. */
-export function connectProblem(
-  error: unknown,
-  online = true,
-): { text: string; again: boolean } {
+export function connectProblem(error: unknown, online = true): Problem {
   const {
     reasonName,
     status,
@@ -31,27 +49,27 @@ export function connectProblem(
   if (reasonName === "NotAllowed" && status === 404)
     return {
       text: "The video server doesn't know this meeting. It may have ended.",
-      again: false,
+      meanwhile: null,
     };
   if (reasonName === "NotAllowed")
     return {
       text: "The video server refused to let you in. Whoever runs this Switchboard needs to check LIVEKIT_API_KEY and LIVEKIT_API_SECRET.",
-      again: false,
+      meanwhile: null,
     };
   if (!online)
     return {
       text: "You're offline. Check your connection and try again.",
-      again: true,
+      meanwhile: "You're offline. Trying again…",
     };
-  // The server answered; it is the way for sound and picture that is closed.
   if (/pc connection|peer ?connection/i.test(message))
     return {
-      text: "The video server answers, but sound and video can't get through. A VPN, a firewall or a browser extension may be blocking calls.",
-      again: true,
+      text: "The video server answers, but sound and video can't get through. Try again. If it stays like this, a VPN, a firewall or a browser extension may be blocking calls.",
+      meanwhile: "Sound and video don't get through yet. Trying again…",
+      answers: true,
     };
   return {
     text: "The video server doesn't answer. It may be restarting. Try again in a minute.",
-    again: true,
+    meanwhile: "The video server doesn't answer yet. Trying again…",
   };
 }
 
@@ -90,7 +108,8 @@ const sleep = (ms: number, left: AbortSignal) =>
 /** Connects, with a fresh pass for each try. */
 export async function keepTrying<Pass, Call>(
   pass: () => Promise<Pass>,
-  connect: (pass: Pass) => Promise<Call>,
+  /** Connects, and gives the way of sound and picture `open` ms. */
+  connect: (pass: Pass, open: number) => Promise<Call>,
   {
     left,
     waiting,
@@ -99,7 +118,7 @@ export async function keepTrying<Pass, Call>(
     /** Aborted when the reader leaves. */
     left: AbortSignal;
     /** Another try follows. */
-    waiting: () => void;
+    waiting: (meanwhile: string) => void;
     wait?: (ms: number, left: AbortSignal) => Promise<void>;
   },
 ): Promise<Call> {
@@ -115,20 +134,20 @@ export async function keepTrying<Pass, Call>(
     });
     stay();
     try {
-      return await connect(own);
+      return await connect(own, TRIES[tries].open);
     } catch (error) {
       stay();
       console.warn(
         `[calendar] joining the call failed (try ${tries + 1}): ${reasonOf(error)}`,
       );
-      const { text, again } = connectProblem(
+      const { text, meanwhile, answers } = connectProblem(
         error,
         globalThis.navigator?.onLine !== false,
       );
-      const pause = TRY_AGAIN_MS[tries];
-      if (!again || pause === undefined) throw new Error(text + codeOf(error));
-      waiting();
-      await wait(pause, left);
+      if (meanwhile === null || tries === TRIES.length - 1)
+        throw new Error(text + codeOf(error));
+      waiting(meanwhile);
+      if (!answers) await wait(TRIES[tries].pause, left);
     }
   }
 }

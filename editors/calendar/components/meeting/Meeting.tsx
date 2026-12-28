@@ -317,7 +317,7 @@ export function Meeting({
         needsName={!me}
         live={features.live}
         joining={joining}
-        waiting={inCall && call.waiting}
+        waiting={inCall ? call.waiting : null}
         error={joinError}
         onJoin={(choice) => void join(choice)}
       />

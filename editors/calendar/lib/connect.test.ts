@@ -1,10 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  CallCancelled,
-  connectProblem,
-  keepTrying,
-  TRY_AGAIN_MS,
-} from "./connect.js";
+import { CallCancelled, connectProblem, keepTrying, TRIES } from "./connect.js";
 
 const failure = (reasonName: string, message = "x") =>
   Object.assign(new Error(message), { name: "ConnectionError", reasonName });
@@ -18,12 +13,14 @@ describe("joining a call", () => {
   function setup(answers: Array<Error | "call">) {
     const pauses: number[] = [];
     const passes: number[] = [];
+    const opens: number[] = [];
     const gone = new AbortController();
     const waiting = vi.fn();
     const run = () =>
       keepTrying(
         () => Promise.resolve(passes.push(passes.length)),
-        () => {
+        (_pass, open) => {
+          opens.push(open);
           const answer = answers.shift()!;
           return answer === "call"
             ? Promise.resolve(answer)
@@ -35,23 +32,37 @@ describe("joining a call", () => {
           wait: (ms) => Promise.resolve(void pauses.push(ms)),
         },
       );
-    return { run, pauses, passes, waiting, leave: () => gone.abort() };
+    return { run, pauses, passes, opens, waiting, leave: () => gone.abort() };
   }
 
   it("gets in although the video server was restarting, each time with a fresh pass", async () => {
     const { run, pauses, passes, waiting } = setup([gone(), gone(), "call"]);
     await expect(run()).resolves.toBe("call");
-    expect(pauses).toEqual(TRY_AGAIN_MS.slice(0, 2));
+    expect(pauses).toEqual(TRIES.slice(0, 2).map(({ pause }) => pause));
     expect(passes).toHaveLength(3);
     expect(waiting).toHaveBeenCalledTimes(2);
   });
 
   it("gives up in the end, and says that the server doesn't answer", async () => {
-    const { run, passes } = setup([gone(), gone(), gone(), gone(), "call"]);
+    const { run, passes } = setup([...TRIES.map(gone), "call"]);
     await expect(run()).rejects.toThrow(
       /^The video server doesn't answer\..* \(ServerUnreachable\)$/,
     );
-    expect(passes).toHaveLength(TRY_AGAIN_MS.length + 1);
+    expect(passes).toHaveLength(TRIES.length);
+  });
+
+  it("goes on at once when only the way for sound and picture stayed closed", async () => {
+    const closed = failure(
+      "InternalError",
+      "could not establish pc connection",
+    );
+    const { run, pauses, opens, waiting } = setup([closed, closed, "call"]);
+    await expect(run()).resolves.toBe("call");
+    expect(pauses).toEqual([]);
+    expect(opens).toEqual(TRIES.slice(0, 3).map(({ open }) => open));
+    expect(waiting).toHaveBeenLastCalledWith(
+      "Sound and video don't get through yet. Trying again…",
+    );
   });
 
   it("doesn't ask again where it was refused", async () => {
@@ -77,7 +88,7 @@ describe("joining a call", () => {
       { left: gone.signal, waiting: () => setTimeout(() => gone.abort(), 20) },
     );
     await expect(run).rejects.toBeInstanceOf(CallCancelled);
-    expect(Date.now() - started).toBeLessThan(TRY_AGAIN_MS[0] / 2);
+    expect(Date.now() - started).toBeLessThan(TRIES[0].pause / 2);
   });
 
   it("passes on what Switchboard says when it gives no pass", async () => {
