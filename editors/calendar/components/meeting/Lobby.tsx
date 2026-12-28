@@ -151,10 +151,12 @@ export function Lobby({
                 name={name || "Guest"}
                 className="size-24 text-3xl"
               />
-              {preview.error ??
-                (cameraOn && live
-                  ? "Your camera is starting…"
-                  : "Your camera is off")}
+              {/* The preview gives the camera to the call, which starts it. */}
+              {!joining &&
+                (preview.error ??
+                  (cameraOn && live
+                    ? "Your camera is starting…"
+                    : "Your camera is off"))}
             </div>
           )}
           <div className="absolute inset-x-0 bottom-5 flex justify-center gap-3">
