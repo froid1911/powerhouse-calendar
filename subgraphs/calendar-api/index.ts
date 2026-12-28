@@ -10,6 +10,7 @@ import {
   Subgraph,
   type Context,
   type SchemaBuilder,
+  type ScopedRouteHandle,
   type SubgraphSchemaEntry,
 } from "@powerhousedao/reactor-api";
 import { setDriveIcon } from "@powerhousedao/shared/document-drive";
@@ -38,6 +39,15 @@ import {
   type GivenAccess,
   type TakenAccess,
 } from "./drive-access.js";
+import { Door, type GuestsDeps } from "./guests/door.js";
+import { GUEST_PAGE, openDoor } from "./guests/routes.js";
+import {
+  GUESTS_NAMESPACE,
+  setUpTables,
+  type Db,
+  type GuestsDB,
+} from "./guests/tables.js";
+import { Team, type Meeting } from "./guests/team.js";
 import {
   callId,
   endCall,
@@ -52,6 +62,7 @@ import {
 import {
   CalendarEventLine,
   CalendarFeatures,
+  CalendarGuestLink,
   CalendarRoom,
   CalendarSnapshot,
   CalendarVoicePass,
@@ -258,6 +269,7 @@ type LoadedRoom = {
   driveId: string;
   room: RoomState;
   actor: string;
+  calendar: CalendarDocument | null;
   member: Member | null;
   isHost: boolean;
 };
@@ -269,9 +281,23 @@ export class CalendarApiSubgraph extends Subgraph {
   override async onSetup(): Promise<void> {
     await super.onSetup();
     offerAssistant();
+    try {
+      this.routes = openDoor(this.http, this.door);
+    } catch (error) {
+      console.warn("[calendar-api] guests can't join calls", error);
+    }
+    // In the background: the calendar works without it.
+    this.team.start().catch((error: unknown) => {
+      console.warn("[calendar-api] couldn't look after guests", error);
+    });
   }
 
+  private routes: ScopedRouteHandle[] = [];
+
   override async onDisconnect(): Promise<void> {
+    for (const route of this.routes ?? []) route.dispose();
+    this.routes = [];
+    this.guestTeam?.stop();
     this.callKeeper?.stop();
     await super.onDisconnect();
   }
@@ -283,6 +309,43 @@ export class CalendarApiSubgraph extends Subgraph {
       (roomId, identities, gone) => this.unwantedIn(roomId, identities, gone),
       PASS_SECONDS * 1000,
     ));
+  }
+
+  private guestTables?: Promise<Db>;
+  private guestDoor?: Door;
+  private guestTeam?: Team;
+
+  private get guestsDeps(): GuestsDeps {
+    return {
+      db: () => {
+        this.guestTables ??= this.relationalDb
+          .createNamespace<GuestsDB>(GUESTS_NAMESPACE)
+          .then(setUpTables)
+          .catch((error: unknown) => {
+            // The next one tries again.
+            this.guestTables = undefined;
+            throw error;
+          });
+        return this.guestTables;
+      },
+      checks: {
+        read: this.readClient,
+        mayRead: (driveId, person) =>
+          this.authorizationService.canRead(driveId as DriveId, person),
+      },
+      path: () => {
+        const { pathname } = new URL(this.http.baseUrl, "http://localhost");
+        return `${pathname.replace(/\/$/, "")}/${GUEST_PAGE}`;
+      },
+    };
+  }
+
+  private get door(): Door {
+    return (this.guestDoor ??= new Door(this.guestsDeps));
+  }
+
+  private get team(): Team {
+    return (this.guestTeam ??= new Team(this.guestsDeps));
   }
 
   /**
@@ -653,6 +716,7 @@ export class CalendarApiSubgraph extends Subgraph {
         driveId,
         room,
         actor,
+        calendar: null,
         member: null,
         isHost: sameId(room.hostId, actor),
       };
@@ -673,7 +737,18 @@ export class CalendarApiSubgraph extends Subgraph {
       sameId(room.hostId, actor) ||
       member?.role === "OWNER" ||
       member?.role === "ADMIN";
-    return { roomId, driveId, room, actor, member, isHost };
+    return { roomId, driveId, room, actor, calendar, member, isHost };
+  }
+
+  private meetingOf(loaded: LoadedRoom): Meeting {
+    const { roomId, driveId, room, calendar, member } = loaded;
+    return {
+      ...{ roomId, driveId, room, member },
+      calendar: calendar && {
+        id: calendar.header.id,
+        state: calendar.state.global,
+      },
+    };
   }
 
   private async writeRoom(
@@ -1478,6 +1553,37 @@ export class CalendarApiSubgraph extends Subgraph {
                 : { allowGuests: args.allowGuests }),
             }),
           ]);
+        },
+      }),
+      schema.query("calendarGuestLink", {
+        description:
+          "The link that lets people without an account ask to join this meeting, or null when there is none that works. For members who may create events.",
+        args: room,
+        type: ph.ref(CalendarGuestLink),
+        resolve: async ({ args, request, subgraph }) =>
+          subgraph.team.link(
+            subgraph.meetingOf(await subgraph.loadRoom(request, args)),
+          ),
+      }),
+      schema.mutation("calendarMakeGuestLink", {
+        description:
+          "Makes the meeting's guest link, or gives the one it has. For members who may create events.",
+        args: room,
+        type: ph.ref(CalendarGuestLink, { required: true }),
+        resolve: async ({ args, request, subgraph }) =>
+          subgraph.team.makeLink(
+            subgraph.meetingOf(await subgraph.loadRoom(request, args)),
+          ),
+      }),
+      schema.mutation("calendarStopGuestLink", {
+        description:
+          "Ends the meeting's guest link. For members who may create events.",
+        args: room,
+        type: ph.Boolean({ required: true }),
+        resolve: async ({ args, request, subgraph }) => {
+          const loaded = await subgraph.loadRoom(request, args);
+          await subgraph.team.stopLink(subgraph.meetingOf(loaded));
+          return true;
         },
       }),
       schema.mutation("calendarSendRoomChat", {

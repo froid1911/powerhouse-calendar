@@ -97,6 +97,16 @@ export const CalendarCallId = ph.object("CalendarCallIdDto", {
   },
 });
 
+export const CalendarGuestLink = ph.object("CalendarGuestLinkDto", {
+  fields: {
+    /** Goes after the address of this Switchboard. */
+    path: ph.String({ required: true }),
+    madeBy: ph.String({ required: true }),
+    madeByName: ph.String({ required: true }),
+    madeAt: ph.String({ required: true }),
+  },
+});
+
 export const CalendarRoom = ph.object("CalendarRoomDto", {
   fields: {
     id: ph.String({ required: true }),

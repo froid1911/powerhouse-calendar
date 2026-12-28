@@ -1,11 +1,15 @@
 /** For tests: a Switchboard with one calendar, its rights, and a LiveKit. */
 import { ForbiddenError, type Context } from "@powerhousedao/reactor-api";
+import type { IRelationalDb } from "@powerhousedao/shared/processors";
+import { createTestRelationalDb } from "@powerhousedao/shared/processors/testing";
 import { compileSubgraph, createSubgraphEntryBuilders } from "document-model";
 import type { GraphQLResolveInfo } from "graphql";
 import { vi } from "vitest";
 import { Calendar } from "../../document-models/calendar/index.js";
 import { MeetingRoom } from "../../document-models/meeting-room/index.js";
 import { storedId } from "../../lib/address.js";
+import { openDoor } from "./guests/routes.js";
+import type { GuestsDB } from "./guests/tables.js";
 import { CalendarApiSubgraph } from "./index.js";
 
 const wallet = (digit: string) => storedId(`0x${digit.repeat(40)}`);
@@ -30,6 +34,34 @@ export type RoomAnswer = {
   raisedHands: string[];
   callIds: Array<{ callId: string; id: string }>;
 };
+
+/** What an address answers, with the status beside it. */
+export type Answer = {
+  status: number;
+  state?: string;
+  key?: string;
+  token?: string;
+  error?: string;
+  [field: string]: unknown;
+};
+
+/** One database for a test file; each world has tables of its own in it. */
+let database: IRelationalDb | undefined;
+let worlds = 0;
+const tick = () => new Promise((done) => setImmediate(done));
+
+/** Leaves alone what the database needs. */
+export const useFakeClock = (at?: string) =>
+  vi.useFakeTimers({
+    ...(at ? { now: Date.parse(at) } : {}),
+    toFake: [
+      "Date",
+      "setTimeout",
+      "clearTimeout",
+      "setInterval",
+      "clearInterval",
+    ],
+  });
 
 const compiled = compileSubgraph<
   CalendarApiSubgraph,
@@ -86,7 +118,13 @@ export function standInLiveKit() {
 export const passOf = (token: string) =>
   JSON.parse(
     Buffer.from(token.split(".")[1] ?? "", "base64url").toString(),
-  ) as { sub: string; name: string; video: { room: string } };
+  ) as {
+    sub: string;
+    name: string;
+    exp: number;
+    iat: number;
+    video: Record<string, unknown>;
+  };
 
 /** `members` is the right to the drive that the calendar's people have. */
 export function setUpWorld(members: Level = "WRITE") {
@@ -148,28 +186,59 @@ export function setUpWorld(members: Level = "WRITE") {
     [REA, "READ"],
     [WIL, "WRITE"],
   ]);
-  const counts = { reads: 0 };
+  const counts = { reads: 0, headers: 0, edges: 0, rights: 0, sql: 0 };
+  /** Deleted, though their places and rights are still known, as on a server. */
+  const gone = new Set<string>();
+  /** Which drive holds a document; "drive-1" unless a test says otherwise. */
+  const drives = new Map<string, string>();
   const has = (level: Level) => async (_id: string, address?: string) =>
     RANK[levels.get(address ?? "") ?? "READ"] >= RANK[level] &&
     levels.has(address ?? "");
   const authorizationService = {
     config: { policy: "DOCUMENT_PERMISSIONS" },
-    canRead: has("READ"),
+    canRead: (id: string, address?: string) => {
+      counts.rights += 1;
+      return has("READ")(id, address);
+    },
     canWrite: has("WRITE"),
     canManage: has("ADMIN"),
   };
   const readClient = {
     find: async () => ({ results: [docs.get("cal-1")] }),
-    get: async (id: string) => {
-      counts.reads += 1;
+    get: async (id: string, view?: { scopes?: string[] }) => {
+      if (view?.scopes?.join() === "document") counts.headers += 1;
+      else counts.reads += 1;
+      if (id === "drive-1" && !gone.has(id)) return { state: {} };
       const found = docs.get(id);
-      if (!found) throw new Error(`Missing ${id}`);
+      if (!found) throw new Error(`Document not found: ${id}`);
       return found;
     },
-    getIncomingRelationshipEdges: async (id: string) => ({
-      results: docs.has(id) ? [{ sourceId: "drive-1" }] : [],
-    }),
+    getIncomingRelationshipEdges: async (id: string) => {
+      counts.edges += 1;
+      return {
+        results:
+          docs.has(id) || gone.has(id)
+            ? [{ sourceId: drives.get(id) ?? "drive-1" }]
+            : [],
+      };
+    },
   };
+  database ??= createTestRelationalDb();
+  const store = database;
+  const namespace = `world-${++worlds}`;
+  const tables = () => store.createNamespace<GuestsDB>(namespace);
+  const relationalDb = {
+    createNamespace: async () =>
+      (await tables()).withPlugin({
+        transformQuery: ({ node }) => {
+          counts.sql += 1;
+          return node;
+        },
+        transformResult: ({ result }) => Promise.resolve(result),
+      }),
+  };
+  type Handler = (request: Request) => Promise<Response>;
+  let addresses = new Map<string, Handler>();
   const clients = {
     read: readClient,
     write: {
@@ -211,11 +280,21 @@ export function setUpWorld(members: Level = "WRITE") {
           void levels.delete(address),
       },
       readClient,
+      relationalDb,
+      http: {
+        baseUrl: "https://switchboard.test/api/@froid1911/powerhouse-calendar",
+      },
       resolveCanonicalDocumentId: async (id: string) => id,
       assertCanRead: assert(authorizationService.canRead, "read"),
       assertCanWrite: assert(authorizationService.canWrite, "write to"),
     }))
       Object.defineProperty(subgraph, key, { value });
+    addresses = new Map();
+    const post = (path: string, _options: object, handler: Handler) => {
+      addresses.set(path, handler);
+      return { url: path, dispose: () => addresses.delete(path) };
+    };
+    openDoor({ post } as never, subgraph["door"], 0);
     return subgraph;
   };
   const world = { subgraph: newServer() };
@@ -254,9 +333,84 @@ export function setUpWorld(members: Level = "WRITE") {
     liveKit.enter(roomId, sub);
     return sub;
   };
+  /** Asks one of the guests' addresses, as the internet does. */
+  const ask = async (
+    name: string,
+    body: unknown,
+    headers: Record<string, string> = {},
+  ): Promise<Answer> => {
+    const answer = await addresses.get(`call/${name}`)!(
+      new Request(`https://switchboard.test/${name}`, {
+        method: "POST",
+        headers,
+        body: typeof body === "string" ? body : JSON.stringify(body),
+      }),
+    );
+    const text = await answer.text();
+    return {
+      ...(text ? (JSON.parse(text) as object) : {}),
+      status: answer.status,
+    };
+  };
+  /** Until the database has answered everything that was begun. */
+  const settled = async () => {
+    for (let left = 12; left > 0; left -= 1) {
+      await (
+        await tables()
+      )
+        .selectFrom("guest_links")
+        .select("id")
+        .limit(1)
+        .execute()
+        .catch(() => undefined);
+      await tick();
+    }
+  };
+  /** Lets the time go by, with a check every 20 seconds as on a server. */
+  const seconds = async (count: number) => {
+    for (let left = count; left > 0; left -= 20) {
+      await vi.advanceTimersByTimeAsync(Math.min(left, 20) * 1000);
+      await settled();
+    }
+  };
+  /** The link as a guest has it, from what a member copies. */
+  const makeLink = async (caller = MEL, roomId = "room-1") => {
+    const { path } = await call<{ path: string }>(
+      "calendarMakeGuestLink",
+      caller,
+      { roomId },
+    );
+    return path.split("#")[1];
+  };
   return {
     call,
     comeIn,
+    ask,
+    makeLink,
+    settled,
+    seconds,
+    tables,
+    drives,
+    add,
+    delete: (id: string) => {
+      docs.delete(id);
+      gone.add(id);
+    },
+    server: () => world.subgraph,
+    guestRows: async () => {
+      const db = await tables();
+      return Promise.all(
+        (["guest_links", "guest_visits"] as const).map((table) =>
+          db
+            .selectFrom(table)
+            .selectAll()
+            .execute()
+            .catch(() => []),
+        ),
+      );
+    },
+    /** As a server does when it starts. */
+    start: () => world.subgraph["team"].start(),
     change,
     levels,
     counts,

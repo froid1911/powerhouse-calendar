@@ -96,6 +96,8 @@ const COMMANDS: Record<
     may: [OLA, ADA, MEL, GIL, WIL],
     inCall: true,
   },
+  calendarMakeGuestLink: { args: room, may: [OLA, ADA, MEL] },
+  calendarStopGuestLink: { args: room, may: [OLA, ADA, MEL] },
 };
 
 const PEOPLE = { OLA, ADA, MEL, GIL, REA, WIL, NIL };
