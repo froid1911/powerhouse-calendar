@@ -177,18 +177,57 @@ export function check(
   return result(action);
 }
 
-export function callWarnings(call: {
-  canTalk: boolean;
-  micWarning: string | null;
-  micProblem: string | null;
-  cameraWarning: string | null;
-  notice: string | null;
-}) {
-  const lines: { kind?: Medium; text: string }[] = [];
+/**
+ * What a call tells the person in it. "Nobody can hear you" is only said while
+ * their microphone is on: while it's off, that is what they hear of first, and
+ * why it doesn't turn on once they tried.
+ */
+export function callWarnings(
+  call: {
+    phase: string;
+    canTalk: boolean;
+    micWarning: string | null;
+    micProblem: string | null;
+    micUsed: boolean;
+    cameraWarning: string | null;
+    camera: boolean;
+    notice: string | null;
+  },
+  micOff: boolean,
+) {
+  // What it means for them comes first, by itself: then what to do.
+  const line = (text: string, kind?: Medium, action?: string) => {
+    const [, title, rest] = /^([^:]+): (.+)$/s.exec(text) ?? [];
+    return {
+      kind,
+      action,
+      hint: false,
+      title: title ?? null,
+      text: title ? rest[0].toUpperCase() + rest.slice(1) : text,
+    };
+  };
+  const lines: ReturnType<typeof line>[] = [];
   const mic = call.micProblem ?? call.micWarning;
-  if (call.canTalk && mic) lines.push({ kind: "microphone", text: mic });
-  if (call.canTalk && call.cameraWarning)
-    lines.push({ kind: "camera", text: call.cameraWarning });
-  if (call.notice) lines.push({ text: call.notice });
+  if (call.canTalk && mic) {
+    lines.push(line(mic, "microphone", micOff ? "Unmute" : "Try again"));
+  } else if (
+    call.canTalk &&
+    micOff &&
+    !call.micUsed &&
+    call.phase === "connected"
+  ) {
+    lines.push({
+      kind: "microphone",
+      action: "Unmute",
+      hint: true,
+      title: "Your microphone is off",
+      text: "Unmute when you want to talk.",
+    });
+  }
+  if (call.canTalk && call.cameraWarning) {
+    const action = call.camera ? "Try again" : "Turn on camera";
+    lines.push(line(call.cameraWarning, "camera", action));
+  }
+  if (call.notice) lines.push(line(call.notice));
   return lines;
 }

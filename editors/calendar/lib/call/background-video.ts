@@ -12,13 +12,13 @@ export function asset(url: URL) {
 const files = {
   wasmLoaderPath: asset(
     new URL(
-      "../../../node_modules/@mediapipe/tasks-vision/wasm/vision_wasm_internal.js",
+      "../../../../node_modules/@mediapipe/tasks-vision/wasm/vision_wasm_internal.js",
       import.meta.url,
     ),
   ),
   wasmBinaryPath: asset(
     new URL(
-      "../../../node_modules/@mediapipe/tasks-vision/wasm/vision_wasm_internal.wasm",
+      "../../../../node_modules/@mediapipe/tasks-vision/wasm/vision_wasm_internal.wasm",
       import.meta.url,
     ),
   ),

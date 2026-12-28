@@ -8,7 +8,6 @@ import {
 import type { CalendarApi, CalendarRoom } from "../../lib/api.js";
 import { CallCancelled } from "../../lib/connect.js";
 import {
-  callMedia,
   connectCall,
   dismissCallError,
   getCall,
@@ -32,8 +31,8 @@ import { useNow } from "../../lib/use-now.js";
 import { Icon } from "../icons.js";
 import { Button, IconButton, Notice, Spinner, useDismiss } from "../ui.js";
 import { Lobby, type JoinChoice } from "./Lobby.js";
-import { callWarnings } from "../../lib/call/call-watch.js";
 import { CallSettings } from "./CallSettings.js";
+import { CallWarnings } from "./CallWarnings.js";
 import { RoundButton } from "./RoundButton.js";
 import { SidePanel, type Panel } from "./SidePanel.js";
 import { Stage } from "./Stage.js";
@@ -463,23 +462,7 @@ function InCall({
                 Turn on sound
               </Button>
             )}
-            {callWarnings({ ...call, canTalk: true }).map(({ kind, text }) => (
-              <div
-                key={kind ?? "notice"}
-                role="status"
-                className="pointer-events-auto flex items-center gap-2 rounded-xl bg-(--cal-raised) px-3 py-2 text-sm shadow-(--cal-shadow)"
-              >
-                <span>{text}</span>
-                {kind && (
-                  <Button
-                    className="min-h-11"
-                    onClick={() => callMedia()?.retry(kind)}
-                  >
-                    Try again
-                  </Button>
-                )}
-              </div>
-            ))}
+            <CallWarnings call={call} />
             {call.error && (
               <div className="pointer-events-auto flex items-center rounded-xl bg-(--cal-raised) pl-1 shadow-(--cal-shadow)">
                 <Notice>{call.error}</Notice>

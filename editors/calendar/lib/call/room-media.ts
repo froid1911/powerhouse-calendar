@@ -38,24 +38,23 @@ export type MicReport = {
 export function micMessage(error: unknown): string {
   const name = (error as { name?: string } | null)?.name;
   if (name === "NotAllowedError" || name === "SecurityError") {
-    return "Nobody can hear you: the browser may not use the microphone. Allow it in the browser's settings for this page.";
+    return "The browser blocks your microphone: allow it with the icon beside the web address, then unmute.";
   }
   if (name === "NotFoundError" || name === "OverconstrainedError") {
-    return "No microphone was found. Connect one, then unmute.";
+    return "No microphone was found: connect one, then unmute.";
   }
   if (name === "NotReadableError" || name === "AbortError") {
-    return "Another app is using the microphone. Close it, then unmute.";
+    return "Another app is using your microphone: close that app, then unmute.";
   }
-  return "The microphone couldn't be turned on. Try unmuting again.";
+  return "Your microphone couldn't be turned on: try unmuting again.";
 }
 
 /** What to tell someone whose camera didn't turn on. */
 function cameraMessage(error: unknown): string {
   return micMessage(error)
-    .replace("hear you", "see you")
     .replaceAll("microphone", "camera")
     .replace("then unmute", "then turn it on again")
-    .replace("Try unmuting again", "Try again");
+    .replace("try unmuting again", "try again");
 }
 const backgroundProblem =
   "Your camera is off because the background failed. Choose None or try again.";
@@ -416,7 +415,7 @@ export function roomMedia(
           // Now that it may be used, the browser says what there is.
           void seeRoutes();
         }
-        if (on) set({ micProblem: null });
+        if (on) set({ micProblem: null, micUsed: true });
         if (live.localParticipant.isMicrophoneEnabled !== on) return;
       } catch (error) {
         if (room !== live || (on && !enabled("microphone"))) return;
@@ -1199,6 +1198,7 @@ export function roomMedia(
       if (on && room?.localParticipant.isMicrophoneEnabled)
         throw new Error("Still sending");
     },
+    hideMicHint: () => set({ micUsed: true }),
     retry(kind: Medium) {
       if (get().status !== "connected" || globalThis.document?.hidden) return;
       reset(kind);

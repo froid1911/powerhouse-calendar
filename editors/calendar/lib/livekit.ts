@@ -45,6 +45,8 @@ export type CallState = {
   end: CallEnd | null;
   mic: MicReport | null;
   micProblem: string | null;
+  /** It was on in this call, or they don't want to be told that it's off. */
+  micUsed: boolean;
   micWarning: string | null;
   cameraWarning: string | null;
   videoProblem: string | null;
@@ -74,6 +76,7 @@ const IDLE: CallState = {
   end: null,
   mic: null,
   micProblem: null,
+  micUsed: false,
   micWarning: null,
   cameraWarning: null,
   videoProblem: null,

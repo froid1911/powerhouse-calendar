@@ -116,7 +116,7 @@ it("captures before publishing, waits for permission after refusal and reuses a 
   local.createTracks.mockRejectedValueOnce(denied);
   await setMicrophone(true);
   expect(getCall().micOn).toBe(false);
-  expect(getCall().micProblem).toContain("Allow");
+  expect(getCall().micProblem).toContain("blocks your");
   await advance(16000);
   expect(local.createTracks).toHaveBeenCalledTimes(1);
   callMedia()?.retry("microphone");
@@ -208,7 +208,7 @@ it("restarts ended capture, stops on refusal even across a page return, and allo
     await advance(6000);
   }
   expect(mic.restartTrack).toHaveBeenCalledTimes(2);
-  expect(getCall().micProblem).toContain("Allow");
+  expect(getCall().micProblem).toContain("blocks your");
   expect(room.publications.has("microphone")).toBe(false);
   callMedia()?.retry("microphone");
   await advance();
