@@ -249,7 +249,7 @@ export function EventDialog({
                     type="time"
                     required
                     aria-label="Start time"
-                    className="!w-28"
+                    className="!w-29.5 !pr-1.5 !pl-2"
                     value={startTime}
                     onChange={(change) =>
                       moveStart(startDate, change.target.value)
@@ -262,7 +262,7 @@ export function EventDialog({
                     type="time"
                     required
                     aria-label="End time"
-                    className="!w-28"
+                    className="!w-29.5 !pr-1.5 !pl-2"
                     value={endTime}
                     onChange={(change) => setEndTime(change.target.value)}
                   />
