@@ -50,7 +50,7 @@ export function JoinPanel({ calendar }: { calendar: Calendar }) {
       <p className="text-sm text-(--cal-dim)">
         {snapshot
           ? "Then others can invite you, and you can plan events yourself."
-          : "Everyone who opens this drive can join it and plan with you."}
+          : "People who may edit this drive can join by themselves. You can add everybody else in Settings."}
       </p>
       <div className="mt-6 space-y-4">
         {!snapshot && (

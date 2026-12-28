@@ -30,6 +30,8 @@ const compiled = compileSubgraph<
 function setUp({
   policy = "DOCUMENT_PERMISSIONS",
   isProtected = true,
+  /** What Ada and Mel have on the drive; 1.0.9 gave WRITE. */
+  level = "READ" as Level,
   members = [
     [OLA, "Ola", "OWNER"],
     [ADA, "Ada", "ADMIN"],
@@ -38,8 +40,8 @@ function setUp({
 } = {}) {
   const world = { failGrants: false };
   const grants = new Map<string, Level>([
-    [ADA.toLowerCase(), "WRITE"],
-    [MEL.toLowerCase(), "WRITE"],
+    [ADA.toLowerCase(), level],
+    [MEL.toLowerCase(), level],
   ]);
   let calendar: Doc = Calendar.utils.createDocument();
   const apply = (list: readonly Action[]) => {
@@ -114,8 +116,8 @@ function setUp({
     authorizationService,
     documentPermissionService: listed ? documentPermissionService : undefined,
     resolveCanonicalDocumentId: async () => "drive",
-    assertCanWrite: async (id: string, request: Context) => {
-      if (!(await authorizationService.canWrite(id, request.user?.address)))
+    assertCanRead: async (id: string, request: Context) => {
+      if (!(await authorizationService.canRead(id, request.user?.address)))
         throw new Error("Forbidden");
     },
   }))
@@ -166,15 +168,18 @@ describe("calendarAddMember", () => {
     const saved = await world.add(OLA, `  ${BEA.toLowerCase()} `);
     expect(saved.access).toBe("GIVEN");
     expect(world.members().at(-1)).toEqual([BEA, "MEMBER"]);
-    expect(world.grantOf(BEA)).toBe("WRITE");
+    expect(world.grantOf(BEA)).toBe("READ");
   });
 
-  it("gives a guest WRITE too: answering an invitation writes", async () => {
-    const world = setUp();
-    await world.add(OLA, BEA, { role: "GUEST" });
-    expect(world.members().at(-1)).toEqual([BEA, "GUEST"]);
-    expect(world.grantOf(BEA)).toBe("WRITE");
-  });
+  it.each(["OWNER", "ADMIN", "GUEST"])(
+    "gives READ for the role %s too: the server writes for everybody",
+    async (role) => {
+      const world = setUp();
+      await world.add(OLA, BEA, { role });
+      expect(world.members().at(-1)).toEqual([BEA, role]);
+      expect(world.grantOf(BEA)).toBe("READ");
+    },
+  );
 
   it("is for owners and admins", async () => {
     const world = setUp();
@@ -233,19 +238,18 @@ describe("calendarAddMember", () => {
     // Somebody who does manage it adds them again, which gives the access.
     expect((await world.add(OLA, BEA, { role: "ADMIN" })).access).toBe("GIVEN");
     expect(world.members().at(-1)).toEqual([BEA, "MEMBER"]);
-    expect(world.grantOf(BEA)).toBe("WRITE");
+    expect(world.grantOf(BEA)).toBe("READ");
   });
 
-  it("raises READ and never lowers a grant", async () => {
-    const world = setUp();
-    world.grants.set(BEA.toLowerCase(), "ADMIN");
-    expect((await world.add(OLA, BEA)).access).toBe("HAD");
-    expect(world.grantOf(BEA)).toBe("ADMIN");
-    const other = setUp();
-    other.grants.set(BEA.toLowerCase(), "READ");
-    expect((await other.add(OLA, BEA)).access).toBe("GIVEN");
-    expect(other.grantOf(BEA)).toBe("WRITE");
-  });
+  it.each(["READ", "WRITE", "ADMIN"] as const)(
+    "neither raises nor lowers who has %s",
+    async (had) => {
+      const world = setUp();
+      world.grants.set(BEA.toLowerCase(), had);
+      expect((await world.add(OLA, BEA)).access).toBe("HAD");
+      expect(world.grantOf(BEA)).toBe(had);
+    },
+  );
 
   it("has no access to give on a Switchboard without permissions", async () => {
     const world = setUp({ policy: "OPEN" });
@@ -263,8 +267,8 @@ describe("calendarAddMember", () => {
 });
 
 describe("calendarRemoveMember", () => {
-  it("takes the access back", async () => {
-    const world = setUp();
+  it.each(["READ", "WRITE"] as const)("takes %s back", async (level) => {
+    const world = setUp({ level });
     expect((await world.remove(OLA, MEL.toLowerCase())).access).toBe("TAKEN");
     expect(idsIn(world)).toEqual([OLA, ADA]);
     expect(world.grantOf(MEL)).toBeNull();
@@ -277,7 +281,11 @@ describe("calendarRemoveMember", () => {
     const world = setUp();
     expect((await world.remove(ADA, MEL)).access).toBe("KEEPS_ACCESS");
     expect(idsIn(world)).toEqual([OLA, ADA]);
-    expect(world.grantOf(MEL)).toBe("WRITE");
+    expect(world.grantOf(MEL)).toBe("READ");
+    // What is left is to look: they don't get back in by themselves.
+    await expect(
+      world.call("calendarJoin", MEL, { yourName: "Mel" }),
+    ).rejects.toThrow("not join it yourself");
   });
 
   it("leaves whoever manages the drive their access", async () => {
@@ -324,7 +332,7 @@ describe("calendarRemoveMember", () => {
     });
     expect((await world.remove(OLA, MEL.toLowerCase())).access).toBeNull();
     expect(idsIn(world)).toEqual([OLA, MEL]);
-    expect(world.grantOf(MEL)).toBe("WRITE");
+    expect(world.grantOf(MEL)).toBe("READ");
   });
 
   it("says that a drive open to everyone stays open", async () => {

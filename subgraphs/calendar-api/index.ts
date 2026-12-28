@@ -125,6 +125,10 @@ function badInput(message: string): GraphQLError {
   return new GraphQLError(message, { extensions: { code: "BAD_USER_INPUT" } });
 }
 
+function notAMember(message: string): GraphQLError {
+  return new GraphQLError(message, { extensions: { code: "FORBIDDEN" } });
+}
+
 function oneOf<const T extends string>(
   value: string,
   allowed: readonly T[],
@@ -417,11 +421,16 @@ export class CalendarApiSubgraph extends Subgraph {
     }
   }
 
+  /**
+   * For everything that changes the calendar. Members need no more than to
+   * read the drive, as the server writes for them, so each command has to ask
+   * for their role in the calendar itself.
+   */
   private async loadCalendar(
     request: Context,
     args: { driveId: string; actorId?: string | null },
   ): Promise<LoadedCalendar> {
-    const driveId = await this.driveId(request, args.driveId, true);
+    const driveId = await this.driveId(request, args.driveId, false);
     const calendar = await this.findCalendar(request.clients.read, driveId);
     if (!calendar) {
       throw new GraphQLError("This drive has no calendar yet.", {
@@ -438,6 +447,14 @@ export class CalendarApiSubgraph extends Subgraph {
       actor: member?.id ?? actor,
       member,
     };
+  }
+
+  /** Whether the caller could change the documents without this API, too. */
+  private async mayWrite(request: Context, id: string): Promise<boolean> {
+    return this.authorizationService.canWrite(
+      await this.resolveCanonicalDocumentId(id, request),
+      request.user?.address,
+    );
   }
 
   private async driveAccess(
@@ -594,12 +611,9 @@ export class CalendarApiSubgraph extends Subgraph {
   private async readRoom(
     request: Context,
     args: { roomId: string; actorId?: string | null },
-    write = true,
   ): Promise<{ roomId: string; room: RoomState; caller: string }> {
     const handle: Awaited<ReturnType<Subgraph["assertCanRead"]>> | undefined =
-      write
-        ? await this.assertCanWrite(args.roomId, request)
-        : await this.assertCanRead(args.roomId, request);
+      await this.assertCanRead(args.roomId, request);
     const document = await request.clients.read.get(
       handle?.fetchIdentifier ?? args.roomId,
     );
@@ -616,22 +630,24 @@ export class CalendarApiSubgraph extends Subgraph {
     };
   }
 
+  /**
+   * For everything that changes a meeting. It is for members of the calendar,
+   * and for others who may write to the drive. Whoever may only read it looks.
+   */
   private async loadRoom(
     request: Context,
     args: { roomId: string; actorId?: string | null },
-    write = true,
     needsCalendar: boolean | ((caller: string) => boolean) = true,
   ): Promise<LoadedRoom> {
-    const { roomId, room, caller } = await this.readRoom(request, args, write);
+    const { roomId, room, caller } = await this.readRoom(request, args);
     const driveId =
       (await this.drivesOf(request.clients.read, roomId))[0] ?? "";
-    const loadCalendar =
+    const wantsCalendar =
       typeof needsCalendar === "function"
         ? needsCalendar(caller)
         : needsCalendar;
-    if (!loadCalendar) {
-      const participant = findById(room.members, caller);
-      const actor = participant?.id ?? caller;
+    if (!wantsCalendar && (await this.mayWrite(request, roomId))) {
+      const actor = findById(room.members, caller)?.id ?? caller;
       return {
         roomId,
         driveId,
@@ -647,6 +663,11 @@ export class CalendarApiSubgraph extends Subgraph {
       ? await this.findCalendar(request.clients.read, driveId)
       : null;
     const member = calendar ? findMember(calendar.state.global, caller) : null;
+    if (!member && !(await this.mayWrite(request, roomId))) {
+      throw notAMember(
+        "This meeting is for members of the calendar. Ask one of its owners or admins to add you.",
+      );
+    }
     const actor = member?.id ?? caller;
     const isHost =
       sameId(room.hostId, actor) ||
@@ -657,7 +678,7 @@ export class CalendarApiSubgraph extends Subgraph {
 
   private async writeRoom(
     request: Context,
-    loaded: LoadedRoom,
+    loaded: Pick<LoadedRoom, "roomId" | "driveId">,
     actions: Actions,
   ) {
     await this.execute(request, loaded.roomId, actions);
@@ -791,7 +812,8 @@ export class CalendarApiSubgraph extends Subgraph {
         resolve: ({ args, request, subgraph }) => subgraph.setUp(request, args),
       }),
       schema.mutation("calendarJoin", {
-        description: "Adds the caller to the calendar as a member.",
+        description:
+          "Adds the caller to the calendar as a member. Needs write access to the drive; everybody else is added by an owner or admin.",
         args: {
           ...drive,
           yourName: ph.String({ required: true }),
@@ -802,6 +824,12 @@ export class CalendarApiSubgraph extends Subgraph {
           const loaded = await subgraph.loadCalendar(request, args);
           if (loaded.member)
             return snapshot(loaded.driveId, loaded.calendarId, loaded.state);
+          // Being let to look at a calendar isn't being let to change it.
+          if (!(await subgraph.mayWrite(request, loaded.driveId))) {
+            throw notAMember(
+              "You can look at this calendar, but not join it yourself. Ask one of its owners or admins to add you in Settings.",
+            );
+          }
           return subgraph.writeCalendar(request, loaded, [
             Calendar.actions.addMember({
               id: storedId(loaded.actor),
@@ -824,9 +852,12 @@ export class CalendarApiSubgraph extends Subgraph {
         type: calendarType,
         resolve: async ({ args, request, subgraph }) => {
           const loaded = await subgraph.loadCalendar(request, args);
+          if (!loaded.member) {
+            throw notAMember("You aren't a member of this calendar.");
+          }
           return subgraph.writeCalendar(request, loaded, [
             Calendar.actions.updateMember({
-              id: loaded.actor,
+              id: loaded.member.id,
               name: args.name,
               ...(args.email === undefined ? {} : { email: args.email }),
             }),
@@ -1307,7 +1338,6 @@ export class CalendarApiSubgraph extends Subgraph {
           const { roomId, room: state } = await subgraph.readRoom(
             request,
             args,
-            false,
           );
           const identities = await identitiesInCall(roomId);
           if (!identities) return roomDto(roomId, state);
@@ -1377,12 +1407,19 @@ export class CalendarApiSubgraph extends Subgraph {
         args: room,
         type: roomType,
         resolve: async ({ args, request, subgraph }) => {
-          const loaded = await subgraph.loadRoom(request, args, true, false);
-          if (!loaded.room.members.some((item) => item.id === loaded.actor)) {
-            return roomDto(loaded.roomId, loaded.room);
-          }
-          return subgraph.writeRoom(request, loaded, [
-            MeetingRoom.actions.leaveRoom({ id: loaded.actor }),
+          // Whoever is in it may go, also if they may not come in any more.
+          const { roomId, room, caller } = await subgraph.readRoom(
+            request,
+            args,
+          );
+          const inside = findById(room.members, caller);
+          if (!inside) return roomDto(roomId, room);
+          const [driveId = ""] = await subgraph.drivesOf(
+            request.clients.read,
+            roomId,
+          );
+          return subgraph.writeRoom(request, { roomId, driveId }, [
+            MeetingRoom.actions.leaveRoom({ id: inside.id }),
           ]);
         },
       }),
@@ -1447,7 +1484,7 @@ export class CalendarApiSubgraph extends Subgraph {
         args: { ...room, text: ph.String({ required: true }) },
         type: roomType,
         resolve: async ({ args, request, subgraph }) => {
-          const loaded = await subgraph.loadRoom(request, args, true, false);
+          const loaded = await subgraph.loadRoom(request, args, false);
           const author = subgraph.participantOf(loaded);
           return subgraph.writeRoom(request, loaded, [
             MeetingRoom.actions.addChatLine({
@@ -1473,7 +1510,6 @@ export class CalendarApiSubgraph extends Subgraph {
           const loaded = await subgraph.loadRoom(
             request,
             args,
-            true,
             (caller) =>
               args.participantId != null && !sameId(args.participantId, caller),
           );
@@ -1510,17 +1546,9 @@ export class CalendarApiSubgraph extends Subgraph {
               },
             );
           }
-          const {
-            roomId,
-            room: state,
-            caller,
-          } = await subgraph.readRoom(request, args, true);
-          const participant = findById(state.members, caller);
-          if (!participant || state.endedAt) {
-            throw new GraphQLError("Join the meeting first.", {
-              extensions: { code: "NOT_IN_ROOM" },
-            });
-          }
+          const loaded = await subgraph.loadRoom(request, args, false);
+          const { roomId } = loaded;
+          const participant = subgraph.participantOf(loaded);
           const canTalk = participant.canVideo || participant.canScreen;
           subgraph.calls.watch(roomId);
           // Somebody whose call began with 1.0.9 is in it by their address, and
@@ -1566,9 +1594,7 @@ export class CalendarApiSubgraph extends Subgraph {
   }
 
   private participantOf(loaded: LoadedRoom): RoomState["members"][number] {
-    const participant = loaded.room.members.find(
-      (item) => item.id === loaded.actor,
-    );
+    const participant = findById(loaded.room.members, loaded.actor);
     if (!participant || loaded.room.endedAt) {
       throw new GraphQLError("Join the meeting first.", {
         extensions: { code: "NOT_IN_ROOM" },

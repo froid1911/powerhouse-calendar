@@ -1,7 +1,9 @@
 /**
- * Membership and access to the drive. A member needs WRITE on the calendar's
- * drive: answering, joining a meeting and changing one's own name all write
- * documents, for a guest too. The documents in the drive inherit the grant.
+ * Membership and access to the drive. A member needs READ on the calendar's
+ * drive, and no more: the server writes for them, by their role in the
+ * calendar. With WRITE they could change its documents past those roles. Up to
+ * 1.0.9 members got WRITE, which goes on working. The documents in the drive
+ * inherit the grant.
  *
  * Both functions act with the caller's own rights. They ask the check that
  * Switchboard's own `grantDocumentPermission` asks, so a calendar's admin who
@@ -14,10 +16,7 @@ type Authorization = Subgraph["authorizationService"];
 export type DriveId = Parameters<Authorization["canManage"]>[0];
 
 export type DriveAccess = {
-  authorization: Pick<
-    Authorization,
-    "config" | "canRead" | "canWrite" | "canManage"
-  >;
+  authorization: Pick<Authorization, "config" | "canRead" | "canManage">;
   grants: Pick<
     NonNullable<Subgraph["documentPermissionService"]>,
     "getUserPermission" | "grantPermission" | "revokePermission"
@@ -53,17 +52,17 @@ async function callerManages(access: DriveAccess): Promise<boolean> {
   return Boolean(caller) && authorization.canManage(driveId, caller);
 }
 
-/** Never lowers a grant: somebody who can already write is left alone. */
+/** Never changes a grant: somebody who can already read is left alone. */
 export async function giveAccess(
   access: DriveAccess,
   person: string,
 ): Promise<GivenAccess> {
   const { authorization, grants, driveId, caller } = access;
   if (isOpen(access)) return "OPEN";
-  if (await authorization.canWrite(driveId, person)) return "HAD";
+  if (await authorization.canRead(driveId, person)) return "HAD";
   if (!grants || !caller || !(await callerManages(access)))
     return "NEEDS_ACCESS";
-  await grants.grantPermission(driveId, person, "WRITE", caller);
+  await grants.grantPermission(driveId, person, "READ", caller);
   return "GIVEN";
 }
 

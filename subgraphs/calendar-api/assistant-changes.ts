@@ -10,7 +10,7 @@
  * where the owner alone reads does adding a meeting say so, as in the app.
  */
 import { createHash } from "node:crypto";
-import { findById } from "../../lib/address.js";
+import { findById, sameId } from "../../lib/address.js";
 import {
   fromWallClock,
   wallClock,
@@ -259,7 +259,11 @@ function ownerOf(
   return owner;
 }
 
-/** The chat lets whoever can write to the drive say yes; the Calendar has roles. */
+/**
+ * Power Chat asks whether somebody may say yes, by the calendar's roles: `may`
+ * below. An older one lets whoever can write to the drive, so it is asked here
+ * again.
+ */
 async function wasAllowed(
   ctx: ChangeContext,
   calendar: Calendar,
@@ -945,6 +949,30 @@ async function runAnswer(todo: unknown, ctx: ChangeContext): Promise<Done> {
   };
 }
 
+// ---- Who may ----
+
+type May = (
+  who: string,
+  todo: unknown,
+  ctx: AssistantContext,
+) => Promise<boolean>;
+
+const mayAdd: May = async (who, _todo, ctx) =>
+  may((await open(ctx)).calendar, who, null);
+
+const mayChange: May = async (who, todo, ctx) => {
+  const { calendar } = await open(ctx);
+  const { id } = todo as Pick<ChangeTodo, "id">;
+  // One that is gone meanwhile is nobody's: `run` says then what happened.
+  const meeting = calendar.events.find((one) => one.id === id) ?? null;
+  return may(calendar, who, meeting);
+};
+
+/** Only for oneself. */
+const mayAnswer: May = async (who, todo, ctx) =>
+  sameId(who, (todo as { me: string }).me) &&
+  findById((await open(ctx)).calendar.members, who) !== null;
+
 // ---- What the AI is told ----
 
 const text = (description: string) => ({ type: "string", description });
@@ -995,6 +1023,7 @@ const KINDS = [
     required: ["title", "day", "people"],
     careful: false,
     plan: planAdd,
+    may: mayAdd,
     run: runAdd,
   },
   {
@@ -1025,6 +1054,7 @@ const KINDS = [
     required: ["meeting"],
     careful: false,
     plan: planChange,
+    may: mayChange,
     run: runChange,
   },
   {
@@ -1038,6 +1068,7 @@ const KINDS = [
     required: ["meeting"],
     careful: true,
     plan: planCancel,
+    may: mayChange,
     run: runCancel,
   },
   {
@@ -1054,6 +1085,7 @@ const KINDS = [
     required: ["meeting", "answer"],
     careful: false,
     plan: planAnswer,
+    may: mayAnswer,
     run: runAnswer,
   },
 ];
@@ -1067,7 +1099,7 @@ export const calendarChanges = () =>
       return {
         title,
         lines,
-        // The right to the drive is that to its calendar; its roles are asked for besides.
+        // A chat that doesn't ask `may` goes by the right to write to this.
         touches: [ctx.driveId],
         basis: about,
         todo,

@@ -109,7 +109,7 @@ function setUp() {
   ]);
 
   const world = {
-    writers: new Set([OLA, MEL, GIL, NEO]),
+    readers: new Set([OLA, MEL, GIL, NEO]),
     failRooms: false,
     sent: [] as string[],
   };
@@ -142,13 +142,17 @@ function setUp() {
     CalendarApiSubgraph.prototype,
   ) as CalendarApiSubgraph;
   const mayOpen = (id: string, request: Context) =>
-    world.writers.has(request.user?.address ?? "")
+    world.readers.has(request.user?.address ?? "")
       ? Promise.resolve({ isResolved: true, canonicalId: () => id })
       : Promise.reject(new Error("Forbidden"));
   for (const [key, value] of Object.entries({
-    authorizationService: { config: { policy: "DOCUMENT_PERMISSIONS" } },
+    // Nobody here may write to the drive: the server does it for members.
+    authorizationService: {
+      config: { policy: "DOCUMENT_PERMISSIONS" },
+      canWrite: () => Promise.resolve(false),
+    },
+    resolveCanonicalDocumentId: (id: string) => Promise.resolve(id),
     assertCanRead: mayOpen,
-    assertCanWrite: mayOpen,
   }))
     Object.defineProperty(subgraph, key, { value });
 
@@ -218,6 +222,7 @@ function setUp() {
     as,
     ctx,
     docs,
+    kind,
     change: (actions: unknown[]) => change("cal-1", actions),
     events: () =>
       (docs.get("cal-1") as ReturnType<typeof Calendar.utils.createDocument>)
@@ -409,7 +414,7 @@ describe("reading", () => {
 
   it("lets the Switchboard decide whether the owner may look at all", async () => {
     const { read, world } = setUp();
-    world.writers.delete(OLA);
+    world.readers.delete(OLA);
     await expect(read("listMeetings")).rejects.toThrow("Forbidden");
   });
 
@@ -635,6 +640,58 @@ describe("who may", () => {
     expect(events()).toMatchObject([{ title: "Review", status: "PLANNED" }]);
     await done("cancelMeeting", { meeting: "Review" }, [OLA, MEL], OLA);
     expect(events()[0].status).toBe("CANCELLED");
+  });
+
+  it("tells the chat, by the calendar's roles, who may do a change", async () => {
+    const { add, plan, kind, ctx, events } = setUp();
+    add({ id: "Review" });
+    add({ id: "Mine", createdBy: storedId(MEL) });
+    const may = async (name: string, todo: unknown) => {
+      const all = [];
+      for (const who of [OLA, MEL, GIL, NEO])
+        all.push(await kind(name).may(who, todo, ctx([OLA, MEL])));
+      return all;
+    };
+    const { todo: adding } = await plan("addMeeting", STANDUP, [OLA]);
+    expect(await may("addMeeting", adding)).toEqual([true, true, false, false]);
+    for (const [meeting, mels] of [
+      ["Review", false],
+      ["Mine", true],
+    ] as const) {
+      const { todo: change } = await plan("changeMeeting", {
+        meeting,
+        title: "Other",
+      });
+      const { todo: cancel } = await plan("cancelMeeting", { meeting });
+      expect(await may("changeMeeting", change)).toEqual([
+        true,
+        mels,
+        false,
+        false,
+      ]);
+      expect(await may("cancelMeeting", cancel)).toEqual([
+        true,
+        mels,
+        false,
+        false,
+      ]);
+    }
+    const { todo: answer } = await plan(
+      "answerInvitation",
+      { meeting: "Review", answer: "no" },
+      [GIL],
+    );
+    expect(await may("answerInvitation", answer)).toEqual([
+      false,
+      false,
+      true,
+      false,
+    ]);
+    // It is gone meanwhile: running it says so, better than "you may not".
+    expect(await may("changeMeeting", { id: "gone" })).toEqual([
+      ...[true, true, false, false],
+    ]);
+    expect(events()).toHaveLength(2);
   });
 
   it("takes nobody for somebody else who has the same name", async () => {

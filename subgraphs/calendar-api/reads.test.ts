@@ -205,7 +205,10 @@ function setupWorld({ withRoom = true }: { withRoom?: boolean } = {}) {
     canonicalId: () => id,
   });
   for (const [key, value] of Object.entries({
-    authorizationService: { config: { policy: "DOCUMENT_PERMISSIONS" } },
+    authorizationService: {
+      config: { policy: "DOCUMENT_PERMISSIONS" },
+      canWrite: async () => true,
+    },
     resolveCanonicalDocumentId: async (id: string) => {
       counts.resolveCanonical += 1;
       return id;
