@@ -48,7 +48,9 @@ describe("joining a call", () => {
 
   it("gives up in the end, and says that the server doesn't answer", async () => {
     const { run, passes } = setup([gone(), gone(), gone(), gone(), "call"]);
-    await expect(run()).rejects.toThrow("The video server doesn't answer.");
+    await expect(run()).rejects.toThrow(
+      /^The video server doesn't answer\..* \(ServerUnreachable\)$/,
+    );
     expect(passes).toHaveLength(TRY_AGAIN_MS.length + 1);
   });
 

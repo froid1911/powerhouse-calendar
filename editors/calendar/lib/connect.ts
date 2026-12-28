@@ -67,6 +67,17 @@ const reasonOf = (error: unknown): string => {
     .replace(/(access_token|join_request)=[^&\s]+/g, "$1=…");
 };
 
+/** A short code to pass on: a phone has no console to look into. */
+const codeOf = (error: unknown): string => {
+  const { reasonName, status } = (error ?? {}) as {
+    reasonName?: string;
+    status?: number;
+  };
+  return reasonName
+    ? ` (${[reasonName, status].filter(Boolean).join(" ")})`
+    : "";
+};
+
 /** Waits, but not for somebody who left meanwhile. */
 const sleep = (ms: number, left: AbortSignal) =>
   new Promise<void>((resolve) => {
@@ -115,7 +126,7 @@ export async function keepTrying<Pass, Call>(
         globalThis.navigator?.onLine !== false,
       );
       const pause = TRY_AGAIN_MS[tries];
-      if (!again || pause === undefined) throw new Error(text);
+      if (!again || pause === undefined) throw new Error(text + codeOf(error));
       waiting();
       await wait(pause, left);
     }
