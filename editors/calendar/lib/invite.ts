@@ -1,6 +1,6 @@
 /** Ways to pass an event on to people outside the calendar. */
 import { eventToIcs } from "../../../lib/ics.js";
-import type { CalendarEvent, CalendarSnapshot } from "./api.js";
+import type { CalendarEvent } from "./api.js";
 import {
   entriesBetween,
   entryWhen,
@@ -35,11 +35,16 @@ function firstWhen(event: CalendarEvent): string {
   return `${when}${zone}${event.recurrence ? `, ${REPEAT_LABELS[event.recurrence].toLowerCase()}` : ""}`;
 }
 
-/** A draft in the reader's own mail program. The calendar sends no email itself. */
+/**
+ * A draft in the reader's own mail program. The calendar sends no email itself.
+ * Several guests go in bcc, so that they don't see each other's addresses.
+ */
 export function mailtoLink(event: CalendarEvent, link: string | null): string {
-  const to = outsideGuests(event)
-    .map((guest) => encodeURIComponent(guest.email ?? ""))
-    .join(",");
+  const guests = outsideGuests(event).map((guest) =>
+    encodeURIComponent(guest.email ?? ""),
+  );
+  const [to, bcc] =
+    guests.length > 1 ? ["", `bcc=${guests.join(",")}&`] : [guests.join(), ""];
   const body = [
     event.title,
     firstWhen(event),
@@ -49,23 +54,11 @@ export function mailtoLink(event: CalendarEvent, link: string | null): string {
   ]
     .filter(Boolean)
     .join("\n\n");
-  return `mailto:${to}?subject=${encodeURIComponent(`Invitation: ${event.title}`)}&body=${encodeURIComponent(body)}`;
+  return `mailto:${to}?${bcc}subject=${encodeURIComponent(`Invitation: ${event.title}`)}&body=${encodeURIComponent(body)}`;
 }
 
-export function downloadIcs(
-  event: CalendarEvent,
-  snapshot: CalendarSnapshot,
-  link: string | null,
-): void {
-  const creator = snapshot.members.find(
-    (member) => member.id === event.createdBy,
-  );
-  const file = eventToIcs(event, {
-    url: link,
-    organizer: creator?.email
-      ? { name: creator.name, email: creator.email }
-      : null,
-  });
+export function downloadIcs(event: CalendarEvent, link: string | null): void {
+  const file = eventToIcs(event, { url: link });
   const url = URL.createObjectURL(
     new Blob([file], { type: "text/calendar;charset=utf-8" }),
   );

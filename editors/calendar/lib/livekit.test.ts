@@ -4,6 +4,7 @@ import {
   connectCall,
   getCall,
   leaveCall,
+  nameCallIds,
   setCamera,
   setMicrophone,
 } from "./livekit.js";
@@ -337,4 +338,28 @@ it("keeps both devices off after a long sleep", async () => {
   expect(getCall().notice).toContain("away");
   expect(room.localParticipant.isMicrophoneEnabled).toBe(false);
   expect(room.publications.has("camera")).toBe(false);
+});
+
+it("shows people by their own ids, also when the meeting names them late", async () => {
+  const room = await join();
+  const other = (identity: string) => ({
+    identity,
+    videoTrackPublications: new Map(),
+  });
+  room.localParticipant.identity = "m_mine";
+  room.remoteParticipants.set("m_mel", other("m_mel"));
+  // Somebody who came in with 1.0.9 goes by their own id already.
+  room.remoteParticipants.set("0xada", other("0xada"));
+  const ids = () => getCall().people.map(({ id }) => id);
+  room.handlers.get("ParticipantConnected")?.();
+  expect(ids()).toEqual(["m_mine", "m_mel", "0xada"]);
+  nameCallIds([
+    { callId: "m_mine", id: "0xme" },
+    { callId: "m_mel", id: "0xmel" },
+  ]);
+  expect(ids()).toEqual(["0xme", "0xmel", "0xada"]);
+  // Whoever hangs up is off the meeting's list a moment before LiveKit's.
+  nameCallIds([]);
+  room.handlers.get("ParticipantConnected")?.();
+  expect(ids()).toEqual(["0xme", "0xmel", "0xada"]);
 });

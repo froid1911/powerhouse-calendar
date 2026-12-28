@@ -110,6 +110,8 @@ export type CalendarRoom = {
     at: string;
   }>;
   raisedHands: string[];
+  /** What LiveKit calls the people of this meeting, and who they are. */
+  callIds: Array<{ callId: string; id: string }>;
 };
 
 export type CalendarChange = { kind: string; roomId: string | null };
@@ -149,6 +151,7 @@ const ROOM = `
   members { id name role }
   chat { id authorId authorName text at }
   raisedHands
+  callIds { callId id }
 `;
 
 const EVENT_VARIABLES = {

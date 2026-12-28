@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { isWallet, sameId } from "../../lib/address.js";
 
 type Grant = Record<string, string | boolean>;
 
@@ -76,6 +77,26 @@ export function liveKitConfig(): LiveKitConfig {
 }
 
 /**
+ * What LiveKit calls a person. It tells everybody in a call the identities of
+ * the others, so a wallet address may not be one. Each meeting has ids of its
+ * own, and only whoever may read the meeting learns whose they are.
+ */
+export function callId(room: string, personId: string): string {
+  const secret = liveKitConfig().apiSecret ?? "";
+  const person = isWallet(personId) ? personId.toLowerCase() : personId;
+  const seal = createHmac("sha256", secret)
+    .update(`calendar call id\n${room}\n${person}`)
+    .digest("base64url");
+  return `m_${seal.slice(0, 22)}`;
+}
+
+export const isCallId = (identity: string) => /^m_[\w-]{22}$/.test(identity);
+
+/** Up to 1.0.9 the identity was the person's own id. Such calls may still run. */
+export const isPerson = (identity: string, room: string, personId: string) =>
+  sameId(identity, personId) || identity === callId(room, personId);
+
+/**
  * Calls LiveKit's room service. The room document already holds the decision,
  * so a LiveKit that can't be reached is logged and doesn't fail the request.
  */
@@ -126,20 +147,28 @@ export async function removeFromCall(
   await roomService("RemoveParticipant", room, { room, identity });
 }
 
+/** Puts a person out, also one who came in with 1.0.9. */
+export async function removePersonFromCall(
+  room: string,
+  personId: string,
+): Promise<void> {
+  await Promise.all(
+    [callId(room, personId), personId].map((identity) =>
+      removeFromCall(room, identity),
+    ),
+  );
+}
+
 /**
- * The ids of the people in the call right now, or null when LiveKit can't say.
+ * The identities in the call right now, or null when LiveKit can't say.
  * The room document can't know about a laptop that was closed during a call.
  */
-export async function idsInCall(room: string): Promise<Set<string> | null> {
+export async function identitiesInCall(room: string): Promise<string[] | null> {
   const answer = (await roomService("ListParticipants", room, { room })) as {
     participants?: Array<{ identity?: string }>;
   } | null;
   if (!answer) return null;
-  return new Set(
-    (answer.participants ?? []).map(
-      (participant) => participant.identity ?? "",
-    ),
-  );
+  return (answer.participants ?? []).map(({ identity }) => identity ?? "");
 }
 
 export async function endCall(room: string): Promise<void> {

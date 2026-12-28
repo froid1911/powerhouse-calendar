@@ -116,6 +116,18 @@ export function loadLiveKit(): Promise<typeof LiveKit> {
   return import("livekit-client");
 }
 
+/** People by what LiveKit calls them, which says nothing about who they are. */
+const memberIds = new Map<string, string>();
+
+/** The meeting's own list of who is who. It can come after they did. */
+export function nameCallIds(
+  callIds: ReadonlyArray<{ callId: string; id: string }>,
+): void {
+  const news = callIds.filter(({ callId }) => !memberIds.has(callId));
+  for (const { callId, id } of news) memberIds.set(callId, id);
+  if (news.length > 0) refresh();
+}
+
 function describe(participant: Participant, isLocal: boolean): Person {
   let camera: VideoTrack | null = null;
   let screen: VideoTrack | null = null;
@@ -126,7 +138,7 @@ function describe(participant: Participant, isLocal: boolean): Person {
     else camera = publication.videoTrack;
   }
   return {
-    id: participant.identity,
+    id: memberIds.get(participant.identity) ?? participant.identity,
     name: participant.name || "Guest",
     isLocal,
     micOn: participant.isMicrophoneEnabled,

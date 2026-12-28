@@ -145,28 +145,30 @@ describe("eventToIcs", () => {
     description: "Line one\nLine two",
     location: null,
     updatedAt: "2027-03-01T00:00:00.000Z",
+    createdBy: "ada",
     attendees: [
-      { name: 'Lin "L"', email: "lin@example.com" },
-      { name: "Ada", email: null },
+      { id: "ada", name: "Ada", email: "ada@example.com" },
+      { id: "mailto:lin", name: "Lin", email: "lin@example.com" },
     ],
   };
 
-  it("escapes text, folds long lines and lists the guests", () => {
+  it("escapes text and folds long lines", () => {
     const ics = eventToIcs(event, {
       url: "https://calendar.example.com/d/team?meet=room",
-      organizer: { name: "Ada", email: "ada@example.com" },
     });
     expect(ics).toContain("SUMMARY:Plan\\; review\\, ship\r\n");
     expect(ics).toContain("DTSTART;TZID=Europe/Berlin:20270322T100000\r\n");
     expect(ics).toContain("RRULE:FREQ=WEEKLY\r\n");
     expect(ics.replace(/\r\n /g, "")).toContain(
-      'ATTENDEE;CN="Lin  L";RSVP=TRUE:mailto:lin@example.com',
-    );
-    expect(ics.replace(/\r\n /g, "")).toContain(
       "Line one\\nLine two\\n\\nJoin the video call: https://",
     );
     for (const line of ics.split("\r\n"))
       expect(new TextEncoder().encode(line).length).toBeLessThanOrEqual(75);
+  });
+
+  it("names nobody, as guests get the file", () => {
+    const ics = eventToIcs(event).replace(/\r\n /g, "");
+    expect(ics).not.toMatch(/ATTENDEE|ORGANIZER|mailto:|example\.com|Ada/);
   });
 
   it("writes all-day and single events", () => {

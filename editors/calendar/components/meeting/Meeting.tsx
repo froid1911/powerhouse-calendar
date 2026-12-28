@@ -12,6 +12,7 @@ import {
   dismissCallError,
   getCall,
   leaveCall,
+  nameCallIds,
   REACTIONS,
   sendReaction,
   setCamera,
@@ -169,6 +170,10 @@ export function Meeting({
   const end = left ? "left" : call.roomId === roomId ? call.end : null;
   const { active, poll } = roomSyncMode({ inCall, end, joining });
   const { room, setRoom, error } = useRoom(api, roomId, active, poll);
+
+  useEffect(() => {
+    if (room) nameCallIds(room.callIds);
+  }, [room]);
 
   const change = useCallback(
     async (

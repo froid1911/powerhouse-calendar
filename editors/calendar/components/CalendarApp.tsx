@@ -500,7 +500,7 @@ export function CalendarApp() {
           event={invited}
           link={callLink(invited, meetingLink)}
           onDownload={() =>
-            downloadIcs(invited, snapshot, callLink(invited, meetingLink))
+            downloadIcs(invited, callLink(invited, meetingLink))
           }
           onCopy={(text) => void copy(text)}
           onClose={() => setInvited(null)}

@@ -1,4 +1,8 @@
-/** Writes an event as an iCalendar (RFC 5545) file that any calendar can import. */
+/**
+ * Writes an event as an iCalendar (RFC 5545) file that any calendar can import.
+ * People pass it on to guests, so it names nobody: neither who made the event
+ * nor who is invited.
+ */
 import type { Recurrence } from "./recurrence.js";
 import { wallClock } from "./recurrence.js";
 
@@ -14,7 +18,6 @@ export type IcsEvent = {
   recurrence: Recurrence | null;
   recurrenceUntil: string | null;
   updatedAt: string;
-  attendees: Array<{ name: string; email: string | null }>;
 };
 
 const RULES: Record<Recurrence, string> = {
@@ -32,11 +35,6 @@ function escapeText(value: string): string {
     .replace(/;/g, "\\;")
     .replace(/,/g, "\\,")
     .replace(/\r\n|\r|\n/g, "\\n");
-}
-
-/** A parameter value can't hold quotes or line breaks. */
-function quoteParam(value: string): string {
-  return `"${value.replace(/["\r\n]/g, " ").trim()}"`;
 }
 
 const stamp = (iso: string) =>
@@ -74,12 +72,8 @@ function fold(line: string): string {
 
 export function eventToIcs(
   event: IcsEvent,
-  options: {
-    url?: string | null;
-    organizer?: { name: string; email: string } | null;
-  } = {},
+  { url }: { url?: string | null } = {},
 ): string {
-  const { url, organizer } = options;
   const lines = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
@@ -122,17 +116,6 @@ export function eventToIcs(
   const location = event.location ?? url;
   if (location) lines.push(`LOCATION:${escapeText(location)}`);
   if (url) lines.push(`URL:${url}`);
-  if (organizer) {
-    lines.push(
-      `ORGANIZER;CN=${quoteParam(organizer.name)}:mailto:${organizer.email}`,
-    );
-  }
-  for (const attendee of event.attendees) {
-    if (!attendee.email) continue;
-    lines.push(
-      `ATTENDEE;CN=${quoteParam(attendee.name)};RSVP=TRUE:mailto:${attendee.email}`,
-    );
-  }
   lines.push("END:VEVENT", "END:VCALENDAR");
   return `${lines.map(fold).join("\r\n")}\r\n`;
 }

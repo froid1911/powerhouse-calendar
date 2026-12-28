@@ -144,7 +144,7 @@ export function EventCard({
         <IconButton
           icon="download"
           label="Download for another calendar"
-          onClick={() => downloadIcs(event, snapshot, link)}
+          onClick={() => downloadIcs(event, link)}
         />
         {canEdit && (
           <IconButton

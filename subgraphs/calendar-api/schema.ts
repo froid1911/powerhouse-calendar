@@ -89,6 +89,14 @@ export const CalendarRoomChat = ph.object("CalendarRoomChatDto", {
   },
 });
 
+export const CalendarCallId = ph.object("CalendarCallIdDto", {
+  fields: {
+    /** What LiveKit calls them in this meeting. */
+    callId: ph.String({ required: true }),
+    id: ph.String({ required: true }),
+  },
+});
+
 export const CalendarRoom = ph.object("CalendarRoomDto", {
   fields: {
     id: ph.String({ required: true }),
@@ -107,7 +115,11 @@ export const CalendarRoom = ph.object("CalendarRoomDto", {
     live: ph.Boolean({ required: true }),
     members: ph.list(ph.ref(CalendarRoomMember), { required: true }),
     chat: ph.list(ph.ref(CalendarRoomChat), { required: true }),
+    /** By id and by call id: a page of 1.0.9 knows people only as LiveKit does. */
     raisedHands: ph.list(ph.String({ required: true }), { required: true }),
+    callIds: ph.list(ph.ref(CalendarCallId, { required: true }), {
+      required: true,
+    }),
   },
 });
 
