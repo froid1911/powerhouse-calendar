@@ -80,7 +80,7 @@ export function Lobby({
           value={options.some((o) => o.deviceId === value) ? value : ""}
           onChange={(change) => set(change.target.value)}
         >
-          <option value="">Default</option>
+          <option value="">{`Default ${label.toLowerCase()}`}</option>
           {options.map((device, i) => (
             <option key={device.deviceId} value={device.deviceId}>
               {device.label || `${label} ${i + 1}`}

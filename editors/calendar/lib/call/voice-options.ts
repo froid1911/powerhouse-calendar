@@ -69,8 +69,9 @@ export function createVoiceOptions(phone: boolean, storage?: Keep) {
         : "auto",
     background:
       typeof chosen.background === "string" ? chosen.background : "none",
-    joinMic: chosen.joinMic === true,
-    joinCamera: chosen.joinCamera === true,
+    // The lobby shows both before anyone joins, so they start switched on.
+    joinMic: chosen.joinMic !== false,
+    joinCamera: chosen.joinCamera !== false,
     receive:
       chosen.receive === "sound" || chosen.receive === "small"
         ? chosen.receive

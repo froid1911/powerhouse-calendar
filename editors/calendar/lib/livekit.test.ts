@@ -155,7 +155,7 @@ it("never publishes a plain picture when a background fails", async () => {
   voiceOptions.set({ background: "blur-light" });
   const local = (await join(false, true)).localParticipant;
   expect(local.publishTrack).not.toHaveBeenCalled();
-  expect(getCall().cameraWarning).toContain("background failed");
+  expect(getCall().cameraWarning).toContain("background couldn");
   expect(getCall().cameraOn).toBe(false);
   voiceOptions.set({ background: "none" });
   await setCamera(true);
