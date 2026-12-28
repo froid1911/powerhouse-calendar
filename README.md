@@ -26,6 +26,12 @@ ph install @froid1911/powerhouse-calendar
 
 Install it on the Switchboard as well as in Connect: the calendar's API runs on Switchboard.
 
+## Call settings
+
+Open the gear in the lobby or meeting to test your microphone and speaker, choose devices and volume, or preview a camera, quality and background. General shows connection details and video options. Changes apply immediately. This browser remembers your choices and lobby switches. Mirroring affects only your view. If a background fails, the camera stays off until you try again.
+
+The microphone ring shows outgoing sound. Phones use echo guard and computers suppress background noise by default. Every two seconds and when you return, Calendar checks capture and sending. It can restart a device, send again or reconnect. After more than 90 seconds without a check, the microphone and camera stay off. If permission was blocked, allow it in the browser and choose **Try again**.
+
 ## Set up video calls
 
 Calls need a [LiveKit](https://docs.livekit.io) server, your own or LiveKit Cloud. Set these variables on Switchboard and restart it:

@@ -18,16 +18,16 @@ export function RoundButton({
   badge?: number;
 }) {
   const look = off
-    ? "rounded-2xl bg-[#f3b8b2] text-[#5c1410] hover:bg-[#f7c9c4]"
+    ? "rounded-2xl bg-[#f3b8b2] text-[#5c1410] hover:bg-[#f7c9c4]!"
     : on
       ? "rounded-2xl bg-(--cal-accent) text-(--cal-on-accent) hover:brightness-110"
-      : "rounded-full bg-(--cal-raised) text-(--cal-ink) hover:bg-(--cal-hover)";
+      : "rounded-full bg-(--cal-raised) text-(--cal-ink) hover:bg-(--cal-hover)!";
   return (
     <button
       type="button"
       aria-label={label}
       title={label}
-      className={`relative grid h-12 w-13 shrink-0 place-items-center text-[1.4rem] transition-all disabled:opacity-40 ${look} ${className}`}
+      className={`relative grid h-12 w-13 max-sm:w-11! shrink-0 place-items-center text-[1.4rem] transition-all disabled:opacity-40 ${look} ${className}`}
       {...props}
     >
       <Icon name={icon} className="" />

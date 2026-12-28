@@ -8,6 +8,7 @@ import {
 import type { CalendarApi, CalendarRoom } from "../../lib/api.js";
 import { CallCancelled } from "../../lib/connect.js";
 import {
+  callMedia,
   connectCall,
   dismissCallError,
   getCall,
@@ -31,6 +32,8 @@ import { useNow } from "../../lib/use-now.js";
 import { Icon } from "../icons.js";
 import { Button, IconButton, Notice, Spinner, useDismiss } from "../ui.js";
 import { Lobby, type JoinChoice } from "./Lobby.js";
+import { callWarnings } from "../../lib/call/call-watch.js";
+import { CallSettings } from "./CallSettings.js";
 import { RoundButton } from "./RoundButton.js";
 import { SidePanel, type Panel } from "./SidePanel.js";
 import { Stage } from "./Stage.js";
@@ -357,6 +360,7 @@ function InCall({
   onMinimize?: () => void;
 }) {
   const call = useCall();
+  const [settings, showSettings] = useState(false);
   const now = useNow(10_000);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [seen, setSeen] = useState(room.chat.length);
@@ -391,6 +395,21 @@ function InCall({
   // The same shortcuts as in other call apps: Ctrl or Cmd with D and E.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (
+        settings ||
+        event.repeat ||
+        event.isComposing ||
+        event.defaultPrevented ||
+        event
+          .composedPath()
+          .some(
+            (el) =>
+              el instanceof HTMLElement &&
+              (el.isContentEditable ||
+                el.matches("input,textarea,select,dialog,[role=textbox]")),
+          )
+      )
+        return;
       if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey)
         return;
       if (event.key === "d") {
@@ -403,7 +422,7 @@ function InCall({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [settings]);
 
   const copyLink = () => {
     navigator.clipboard.writeText(link).then(
@@ -444,6 +463,23 @@ function InCall({
                 Turn on sound
               </Button>
             )}
+            {callWarnings({ ...call, canTalk: true }).map(({ kind, text }) => (
+              <div
+                key={kind ?? "notice"}
+                role="status"
+                className="pointer-events-auto flex items-center gap-2 rounded-xl bg-(--cal-raised) px-3 py-2 text-sm shadow-(--cal-shadow)"
+              >
+                <span>{text}</span>
+                {kind && (
+                  <Button
+                    className="min-h-11"
+                    onClick={() => callMedia()?.retry(kind)}
+                  >
+                    Try again
+                  </Button>
+                )}
+              </div>
+            ))}
             {call.error && (
               <div className="pointer-events-auto flex items-center rounded-xl bg-(--cal-raised) pl-1 shadow-(--cal-shadow)">
                 <Notice>{call.error}</Notice>
@@ -473,7 +509,7 @@ function InCall({
             ))}
           </div>
           {call.people.length === 1 && !panel && !call.screenOn && (
-            <div className="cal-pop absolute bottom-4 left-4 z-10 max-w-80 rounded-2xl bg-(--cal-surface) p-5 text-sm shadow-(--cal-shadow) max-sm:hidden">
+            <div className="cal-pop absolute bottom-4 left-4 z-10 max-w-80 rounded-2xl bg-(--cal-surface) p-5 text-sm shadow-(--cal-shadow) max-sm:hidden!">
               <p className="text-base font-medium">You're the only one here</p>
               <p className="mt-1 text-(--cal-dim)">
                 Send this link to the people you want to meet.
@@ -516,8 +552,9 @@ function InCall({
         )}
       </div>
 
-      <footer className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-4 px-5 py-4 max-lg:grid-cols-[auto_auto] max-lg:justify-center max-sm:gap-2 max-sm:px-2">
-        <p className="flex min-w-0 items-center gap-3 font-medium max-lg:hidden">
+      {settings && <CallSettings onClose={() => showSettings(false)} />}
+      <footer className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-4 px-5 py-4 max-lg:grid-cols-[auto_auto]! max-lg:justify-center! max-sm:grid-cols-1! max-sm:gap-2! max-sm:px-2! max-sm:py-2!">
+        <p className="flex min-w-0 items-center gap-3 font-medium max-lg:hidden!">
           <span className="shrink-0 tabular-nums">{formatTime(now)}</span>
           <span className="h-4 w-px shrink-0 bg-(--cal-line)" />
           <span className="truncate">{room.title}</span>
@@ -525,7 +562,7 @@ function InCall({
             <Icon name="lock" className="text-lg text-(--cal-dim)" />
           )}
         </p>
-        <div className="flex items-center gap-2.5 max-sm:gap-1.5">
+        <div className="flex items-center gap-2.5 max-sm:gap-1! max-sm:justify-center! max-sm:flex-wrap!">
           <RoundButton
             icon={call.micOn ? "mic" : "micOff"}
             label={
@@ -533,6 +570,7 @@ function InCall({
                 ? "Turn off microphone (Ctrl+D)"
                 : "Turn on microphone (Ctrl+D)"
             }
+            data-call-mic={call.micOn || undefined}
             off={!call.micOn}
             onClick={() => void setMicrophone(!call.micOn)}
           />
@@ -599,7 +637,7 @@ function InCall({
                   ? setMenu(menu === "leave" ? null : "leave")
                   : onLeave()
               }
-              className="grid h-12 w-18 place-items-center rounded-full bg-[#d6382d] text-3xl text-white transition hover:bg-[#e54a3f] max-sm:w-14"
+              className="grid h-12 w-18 place-items-center rounded-full bg-[#d6382d] text-3xl text-white transition hover:bg-[#e54a3f] max-sm:w-14!"
             >
               <Icon name="hangUp" className="" />
             </button>
@@ -626,13 +664,18 @@ function InCall({
             )}
           </div>
         </div>
-        <div className="flex items-center justify-end gap-1">
+        <div className="flex items-center justify-end gap-1 max-sm:justify-center! [&_button]:min-h-11 [&_button]:min-w-11">
+          <IconButton
+            icon="gear"
+            label="Call settings"
+            onClick={() => showSettings(true)}
+          />
           {onMinimize && (
             <IconButton
               icon="minimize"
               label="Show the calendar"
               onClick={onMinimize}
-              className="max-sm:hidden"
+              className="max-sm:hidden!"
             />
           )}
           <IconButton
@@ -640,7 +683,7 @@ function InCall({
             label="Meeting details"
             aria-pressed={panel === "info"}
             onClick={() => togglePanel("info")}
-            className="aria-pressed:text-(--cal-accent) max-sm:hidden"
+            className="aria-pressed:text-(--cal-accent) max-sm:hidden!"
           />
           <span className="relative">
             <IconButton

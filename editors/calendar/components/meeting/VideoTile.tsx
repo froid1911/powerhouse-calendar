@@ -1,3 +1,4 @@
+import { useVoiceOptions } from "../../lib/call/voice-options.js";
 import { useEffect, useRef, type CSSProperties } from "react";
 import type { Person, VideoTrack } from "../../lib/livekit.js";
 import { Icon } from "../icons.js";
@@ -39,6 +40,7 @@ export function VideoTile({
   style?: CSSProperties;
   className?: string;
 }) {
+  const { mirror } = useVoiceOptions();
   const track = source === "screen" ? person.screen : person.camera;
   const name = person.isLocal ? "You" : person.name;
   const label = source === "screen" ? `${name}: shared screen` : name;
@@ -51,7 +53,12 @@ export function VideoTile({
         <Video
           track={track}
           className={`absolute inset-0 size-full ${source === "screen" ? "bg-black object-contain" : "object-cover"} ${
-            person.isLocal && source === "camera" ? "-scale-x-100" : ""
+            person.isLocal &&
+            source === "camera" &&
+            mirror &&
+            track.mediaStreamTrack.getSettings().facingMode !== "environment"
+              ? "-scale-x-100"
+              : ""
           }`}
         />
       ) : (
