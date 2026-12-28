@@ -1,0 +1,17 @@
+/* A page of its own, so it brings its own reset. Connect isn't here. */
+@layer theme, base, components, app, utilities;
+@import "tailwindcss" source(none);
+@source "../calendar";
+@source "../guest";
+@import "../calendar/calendar.css" layer(app);
+
+@layer app {
+  body {
+    margin: 0;
+    /* Behind the page, where a phone lets one pull further. */
+    background: #f3f6fb;
+  }
+  :root.dark body {
+    background: #11141b;
+  }
+}

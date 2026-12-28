@@ -71,7 +71,7 @@
     "check-circular-imports": "bunx dpdm -T ./index.ts",
     "generate": "ph-cli generate",
     "connect": "ph-cli run connect",
-    "build": "ph-cli build",
+    "build": "ph-cli build && vite build --config vite.guest.config.mjs",
     "vetra": "ph-cli run vetra",
     "mcp": "ph-cli mcp",
     "livekit": "docker run --rm --name calendar-livekit -p 7880:7880 -p 7881:7881 -p 50100-50120:50100-50120/udp livekit/livekit-server:v1.14.1 --dev --bind 0.0.0.0 --node-ip 127.0.0.1 --udp-port 50100-50120"

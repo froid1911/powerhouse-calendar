@@ -1,0 +1,134 @@
+/**
+ * The guests' addresses on the Switchboard, `subgraphs/calendar-api/guests`.
+ * Everything that a guest's page asks for goes through here.
+ */
+
+/** A meeting as whoever holds its link may see it. */
+export type Card = {
+  title: string;
+  startsAt: string | null;
+  endsAt: string | null;
+  /** Then the two are days, given as midnight UTC, and no moments. */
+  allDay: boolean;
+};
+
+/** Nobody new comes in, for now or for good. */
+export type Closed = "EARLY" | "OVER" | "LOCKED";
+/** This visit is at its end. */
+export type Shut = "REFUSED" | "REMOVED" | "GONE";
+
+export type GuestRoom = Card & {
+  locked: boolean;
+  hand: boolean;
+  you: { callId: string; name: string };
+  people: Array<{ callId: string; name: string; isGuest: boolean }>;
+  chat: Array<{
+    id: string;
+    callId: string;
+    name: string;
+    text: string;
+    at: string;
+    isGuest: boolean;
+  }>;
+};
+
+type ClosedCard = { state: Closed } & Card;
+type Refusal<Code extends string> = {
+  error: Code;
+  /** Seconds, or null when waiting doesn't help. */
+  retryAfter: number | null;
+};
+
+export type Looked =
+  | ({ state: "OPEN" } & Card)
+  | ClosedCard
+  | { state: "GONE" };
+export type Knocked =
+  | { state: "WAITING" | "IN"; key: string }
+  | ClosedCard
+  | { state: Shut }
+  | Refusal<"NAME" | "SLOW_DOWN" | "FULL">;
+export type Visited =
+  | { state: "WAITING"; teamIsHere: boolean }
+  | { state: "IN"; room: GuestRoom }
+  | ClosedCard
+  | { state: Shut | "LEFT" };
+export type PassGiven =
+  | { url: string; token: string }
+  | Refusal<"NOBODY_HERE" | "SLOW_DOWN">
+  | ClosedCard
+  | { state: Shut | "LEFT" }
+  | { state: "WAITING" };
+
+/** No answer, or none that says anything: the same question can be put again. */
+export class NoAnswer extends Error {
+  constructor() {
+    super("The meeting's server doesn't answer. Check your connection.");
+  }
+}
+
+const PATIENCE_MS = 10_000;
+
+export class GuestApi {
+  /** `base` is the page's own address: the others are below it. */
+  constructor(private readonly base: string) {}
+
+  look(link: string): Promise<Looked> {
+    return this.ask("look", { link });
+  }
+
+  knock(link: string, name: string, key: string | null): Promise<Knocked> {
+    return this.ask("knock", { link, name, ...(key ? { key } : {}) });
+  }
+
+  state(key: string): Promise<Visited> {
+    return this.ask("state", { key });
+  }
+
+  pass(key: string): Promise<PassGiven> {
+    return this.ask("pass", { key });
+  }
+
+  /** Goes. Whoever didn't hear it sees that nobody asks any more. */
+  async leave(key: string): Promise<void> {
+    await this.post("leave", { key }).catch(() => undefined);
+  }
+
+  /** The page goes away. If it only loads again, it asks for its state soon. */
+  closing(key: string): void {
+    const said = JSON.stringify({ key, closing: true });
+    if (!navigator.sendBeacon?.(`${this.base}/leave`, said))
+      void this.post("leave", { key, closing: true }, true).catch(
+        () => undefined,
+      );
+  }
+
+  private async ask<Answer>(what: string, input: object): Promise<Answer> {
+    const response = await this.post(what, input).catch(() => null);
+    const answer: unknown = await response?.json().catch(() => null);
+    const { state, error, token } = (answer ?? {}) as Record<string, unknown>;
+    if (
+      !response ||
+      response.status >= 500 ||
+      ![state, error, token].some((one) => typeof one === "string")
+    )
+      throw new NoAnswer();
+    const wait = Number(response.headers.get("retry-after"));
+    return {
+      ...(answer as object),
+      ...(typeof error === "string" ? { retryAfter: wait || null } : {}),
+    } as Answer;
+  }
+
+  private post(what: string, input: object, keepalive = false) {
+    return fetch(`${this.base}/${what}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+      cache: "no-store",
+      credentials: "omit",
+      keepalive,
+      signal: AbortSignal.timeout(PATIENCE_MS),
+    });
+  }
+}

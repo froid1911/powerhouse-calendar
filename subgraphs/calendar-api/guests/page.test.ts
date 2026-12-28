@@ -36,7 +36,9 @@ it("loads the build of the version that was installed", async () => {
   const files = `https://registry.test/-/cdn/${NAME}@1.0.10-door/browser/`;
   const { html, policy } = await open(at);
   expect(html).toContain(`<script type="module" src="${files}guest/index.js"`);
-  expect(html).toContain(`<link rel="stylesheet" href="${files}guest/index.css"`);
+  expect(html).toContain(
+    `<link rel="stylesheet" href="${files}guest/index.css"`,
+  );
   expect(policy.get("script-src")).toEqual([files, "'wasm-unsafe-eval'"]);
 });
 
