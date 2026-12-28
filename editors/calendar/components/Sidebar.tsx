@@ -240,7 +240,7 @@ export function CallPill({
     <button
       type="button"
       onClick={onReturn}
-      className="flex h-10 min-w-0 items-center gap-2 rounded-full bg-(--cal-now) px-4 text-sm font-medium text-white dark:text-black"
+      className="flex h-10 min-w-0 items-center gap-2 rounded-full bg-(--cal-now) px-4 text-sm font-medium text-white dark:text-black!"
     >
       <Icon name="video" className="text-lg" />
       <span className="truncate">Back to {title}</span>

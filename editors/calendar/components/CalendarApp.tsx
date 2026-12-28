@@ -339,7 +339,7 @@ export function CalendarApp() {
             onClick={() => setDate(shiftDate(date, view, 1))}
           />
         </div>
-        <h2 aria-live="polite" className="text-xl max-sm:text-base">
+        <h2 aria-live="polite" className="text-xl max-sm:text-base!">
           {viewTitle(date, view)}
         </h2>
         <div className="ml-auto flex min-w-0 items-center gap-2">

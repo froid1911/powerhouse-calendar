@@ -71,15 +71,15 @@ export function Agenda({
   }
 
   return (
-    <div className="h-full overflow-y-auto px-2 py-2 sm:px-4">
+    <div className="h-full overflow-y-auto px-2 py-2 sm:px-4!">
       {days.map(({ day, entries }) => {
         const today = isSameDay(day, new Date());
         return (
           <section
             key={dateKey(day)}
-            className="flex gap-3 border-b border-(--cal-line) py-3 last:border-0 sm:gap-6"
+            className="flex gap-3 border-b border-(--cal-line) py-3 last:border-0 sm:gap-6!"
           >
-            <header className="flex w-20 shrink-0 items-start gap-2.5 pt-1.5 sm:w-24">
+            <header className="flex w-20 shrink-0 items-start gap-2.5 pt-1.5 sm:w-24!">
               <span
                 className={`grid size-9 shrink-0 place-items-center rounded-full text-lg tabular-nums ${today ? "bg-(--cal-accent) text-(--cal-on-accent)" : ""}`}
               >
@@ -102,7 +102,7 @@ export function Agenda({
                     onClick={(event) =>
                       onOpen(entry, event.currentTarget.getBoundingClientRect())
                     }
-                    className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-0.5 px-3 py-2.5 text-left text-sm sm:flex-nowrap"
+                    className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-0.5 px-3 py-2.5 text-left text-sm sm:flex-nowrap!"
                   >
                     <span className="size-3 shrink-0 rounded-full bg-(--hue)" />
                     <span className="shrink-0 text-(--cal-dim) tabular-nums sm:w-32">
@@ -114,12 +114,12 @@ export function Agenda({
                       {entry.event.title}
                     </span>
                     {entry.event.location && (
-                      <span className="flex min-w-0 items-center gap-1 text-(--cal-dim) max-md:hidden">
+                      <span className="flex min-w-0 items-center gap-1 text-(--cal-dim) max-md:hidden!">
                         <Icon name="pin" className="text-base" />
                         <span className="truncate">{entry.event.location}</span>
                       </span>
                     )}
-                    <span className="ml-auto flex -space-x-1.5 max-md:hidden">
+                    <span className="ml-auto flex -space-x-1.5 max-md:hidden!">
                       {entry.event.attendees.slice(0, 4).map((attendee) => (
                         <Avatar
                           key={attendee.id}

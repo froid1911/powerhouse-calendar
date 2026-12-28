@@ -97,7 +97,7 @@ export function VideoTile({
           title={pinned ? "Unpin" : "Pin"}
           aria-pressed={pinned}
           onClick={onPin}
-          className="absolute top-2.5 right-2.5 grid size-9 place-items-center rounded-full bg-black/60 text-lg text-white opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 aria-pressed:opacity-100"
+          className="absolute top-2.5 right-2.5 grid size-9 place-items-center rounded-full bg-black/60 text-lg text-white opacity-0 transition-opacity group-hover:opacity-100! focus-visible:opacity-100! aria-pressed:opacity-100!"
         >
           <Icon name="pinned" />
         </button>

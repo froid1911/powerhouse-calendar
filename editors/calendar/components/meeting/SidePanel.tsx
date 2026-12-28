@@ -46,7 +46,7 @@ export function SidePanel({
   return (
     <aside
       aria-label={TITLES[panel]}
-      className="cal-pop flex w-full shrink-0 flex-col rounded-2xl bg-(--cal-surface) max-md:absolute max-md:inset-3 max-md:z-20 max-md:w-auto md:w-88"
+      className="cal-pop flex w-full shrink-0 flex-col rounded-2xl bg-(--cal-surface) max-md:absolute max-md:inset-3 max-md:z-20 max-md:w-auto! md:w-88!"
     >
       <header className="flex items-center justify-between py-3 pr-3 pl-5">
         <h2 className="text-lg font-medium">{TITLES[panel]}</h2>
