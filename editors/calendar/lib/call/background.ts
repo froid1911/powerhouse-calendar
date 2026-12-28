@@ -1,0 +1,223 @@
+/// <reference types="dom-mediacapture-transform" />
+/**
+ * What is behind someone in their own camera's picture: blurred, or another
+ * picture. All of it happens on this device, before anything is sent.
+ */
+import type {
+  Track,
+  TrackProcessor,
+  VideoProcessorOptions,
+} from "livekit-client";
+import { lastingUrl } from "./app-version.js";
+
+/** Kept as it is in the call settings. */
+export type Background =
+  | "none"
+  | "blur-light"
+  | "blur-strong"
+  | `picture:${string}`;
+
+export type BackgroundPicture = {
+  id: string;
+  name: string;
+  /** Small, for choosing. */
+  thumb: string;
+  /** Someone added it on this device, and can remove it. */
+  own: boolean;
+};
+
+/** Between the camera and LiveKit. Only "none" passes the camera through. */
+export type BackgroundProcessor = TrackProcessor<
+  Track.Kind.Video,
+  VideoProcessorOptions
+> & {
+  /** Another background, without a break in the picture. */
+  use: (background: Background) => Promise<void>;
+  works: () => boolean;
+};
+
+export function backgroundsWork(): boolean {
+  if (
+    typeof MediaStreamTrackProcessor === "undefined" ||
+    typeof MediaStreamTrackGenerator === "undefined" ||
+    typeof VideoFrame === "undefined" ||
+    typeof OffscreenCanvas === "undefined" ||
+    typeof createImageBitmap === "undefined" ||
+    typeof WebAssembly === "undefined"
+  )
+    return false;
+  try {
+    const gl = new OffscreenCanvas(1, 1).getContext("webgl2");
+    gl?.getExtension("WEBGL_lose_context")?.loseContext();
+    return !!gl;
+  } catch {
+    return false;
+  }
+}
+
+export function backgroundEntry(url: string) {
+  const versioned = lastingUrl(url);
+  const marker = "/browser/";
+  const at = versioned?.lastIndexOf(marker) ?? -1;
+  return versioned && at >= 0
+    ? versioned.slice(0, at + marker.length) + "editors/calendar/index.js"
+    : null;
+}
+
+function library(): Promise<typeof import("../../index.js")> {
+  const url = backgroundEntry(import.meta.url);
+  return url ? import(/* @vite-ignore */ url) : import("../../index.js");
+}
+const video = async () => (await library()).video();
+const pictures = async () => (await library()).pictures();
+
+export async function loadBackgrounds(): Promise<void> {
+  await Promise.all([video(), pictures()]);
+}
+export async function listPictures(): Promise<BackgroundPicture[]> {
+  return (await pictures()).listPictures();
+}
+export async function addPicture(file: Blob): Promise<BackgroundPicture> {
+  return (await pictures()).addPicture(file);
+}
+export async function removePicture(id: string): Promise<void> {
+  return (await pictures()).removePicture(id);
+}
+
+export function createBackground(
+  first: Background,
+  onBroken: () => void,
+): BackgroundProcessor {
+  let choice = first;
+  let requested = first;
+  let camera: import("./background-video.js").Camera | undefined;
+  let input: MediaStreamTrack | undefined;
+  let abort: AbortController | undefined;
+  let pending = Promise.resolve();
+  let active = false;
+  let broken = false;
+  function serial(run: () => Promise<void>) {
+    const next = pending.then(run);
+    pending = next.catch(() => {});
+    return next;
+  }
+
+  async function stop() {
+    active = false;
+    input = undefined;
+    abort?.abort();
+    abort = undefined;
+    processor.processedTrack?.stop();
+    processor.processedTrack = undefined;
+    const previous = camera;
+    camera = undefined;
+    await previous?.destroy();
+  }
+
+  async function select(background: Background) {
+    if (input && background !== "none" && !camera) {
+      const { Camera } = await video();
+      const next = new Camera();
+      try {
+        await next.open(input);
+        await next.update({ background });
+        camera = next;
+      } catch (error) {
+        await next.destroy();
+        throw error;
+      }
+    } else if (camera) {
+      await camera.update({ background });
+    }
+    choice = background;
+  }
+
+  async function start({ track }: VideoProcessorOptions) {
+    await stop();
+    input = track;
+    try {
+      await select(choice);
+      const source = new MediaStreamTrackProcessor({
+        track: track as MediaStreamVideoTrack,
+        maxBufferSize: 1,
+      });
+      const output = new MediaStreamTrackGenerator({ kind: "video" });
+      processor.processedTrack = output;
+      abort = new AbortController();
+      const { signal } = abort;
+      let since: number | undefined;
+      let frames = 0;
+      const stream = new TransformStream<VideoFrame, VideoFrame>({
+        transform(frame, controller) {
+          if (signal.aborted || (choice === "none" && requested !== "none")) {
+            frame.close();
+            return;
+          }
+          if (choice === "none") {
+            controller.enqueue(frame);
+            since = undefined;
+            return;
+          }
+          const current = camera!;
+          current.transform(frame, controller);
+          const now = performance.now();
+          if (track.muted || !track.enabled) {
+            since = undefined;
+            return;
+          }
+          if (since === undefined) {
+            since = now;
+            frames = 0;
+            return;
+          }
+          frames++;
+          const elapsed = now - since;
+          // Four more seconds each: with half as many masks, then with a
+          // picture of half the size.
+          if (elapsed < 4000) return;
+          if (frames * 1000 < 14 * elapsed) {
+            if (current.small)
+              throw new Error("Camera processing is too slow.");
+            if (current.reduced) current.small = true;
+            current.reduced = true;
+          }
+          since = now;
+          frames = 0;
+        },
+      });
+      active = true;
+      void source.readable
+        .pipeThrough(stream, { signal })
+        .pipeTo(output.writable, { signal })
+        .then(
+          () => {
+            if (!signal.aborted) active = false;
+          },
+          () => {
+            if (signal.aborted) return;
+            active = false;
+            abort?.abort();
+            if (!broken) {
+              broken = true;
+              onBroken();
+            }
+          },
+        );
+    } catch (error) {
+      await stop();
+      throw error;
+    }
+  }
+  const processor: BackgroundProcessor = {
+    name: "calendar-background",
+    init: (opts) => serial(() => start(opts)),
+    restart: (opts) => serial(() => start(opts)),
+    destroy: () => serial(stop),
+    works: () => active,
+    use: (background) => {
+      requested = background;
+      return serial(() => select(background));
+    },
+  };
+  return processor;
+}
