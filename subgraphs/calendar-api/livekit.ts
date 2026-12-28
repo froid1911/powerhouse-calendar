@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 import { isWallet, sameId } from "../../lib/address.js";
+import { NEWS_TOPIC } from "../../lib/call-guests.js";
 
 type Grant = Record<string, string | boolean | readonly string[]>;
 
@@ -133,9 +134,9 @@ export const isPerson = (identity: string, room: string, personId: string) =>
  * so a LiveKit that can't be reached is logged and doesn't fail the request.
  */
 async function roomService(
-  method: "RemoveParticipant" | "DeleteRoom" | "ListParticipants",
+  method: "RemoveParticipant" | "DeleteRoom" | "ListParticipants" | "SendData",
   room: string,
-  body: Record<string, string>,
+  body: Record<string, string | readonly string[]>,
 ): Promise<unknown> {
   const config = liveKitConfig();
   if (!config.url || !config.apiKey || !config.apiSecret) return null;
@@ -205,4 +206,18 @@ export async function identitiesInCall(room: string): Promise<string[] | null> {
 
 export async function endCall(room: string): Promise<void> {
   await roomService("DeleteRoom", room, { room });
+}
+
+/** Tells these that something changed, and not what: they ask for it. */
+export async function sendNews(
+  room: string,
+  identities: readonly string[],
+): Promise<void> {
+  await roomService("SendData", room, {
+    room,
+    data: "",
+    kind: "RELIABLE",
+    topic: NEWS_TOPIC,
+    destination_identities: identities,
+  });
 }

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { cleanName, forGuests, freeName, isLike, memberName } from "./names.js";
+import {
+  cleanName,
+  cleanText,
+  forGuests,
+  freeName,
+  isLike,
+  memberName,
+} from "./names.js";
 
 describe("a name that somebody types", () => {
   it.each([
@@ -58,4 +65,21 @@ it("shows guests no address in the team's words", () => {
   );
   expect(memberName(wallet)).toBe("Member");
   expect(memberName("Mel")).toBe("Mel");
+});
+
+describe("a message that somebody types", () => {
+  it.each([
+    ["  Hello\r\nthere ", "Hello\nthere"],
+    ["a\tb\u0000c", "a bc"],
+    ["one\n\n\n\n\ntwo", "one\n\ntwo"],
+    ["abc\u202edef\u2066", "abcdef"],
+    ["\ud800x", "x"],
+    // A family, held together by invisible signs, and a flag.
+    ["👩‍👩‍👧 🏳️‍🌈", "👩‍👩‍👧 🏳️‍🌈"],
+    ["<img src=x onerror=y>", "<img src=x onerror=y>"],
+    ["नमस्ते שלום", "नमस्ते שלום"],
+    [`Z${"\u0301".repeat(50)}`, `Z${"\u0301".repeat(4)}`],
+  ])("%j becomes %j", (typed, text) => {
+    expect(cleanText(typed)).toEqual({ text });
+  });
 });

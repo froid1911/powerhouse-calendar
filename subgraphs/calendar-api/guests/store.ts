@@ -1,12 +1,20 @@
 /** Every question to the guests' tables. */
 import { hashKey, newLinkId } from "./secrets.js";
-import type { Db, GuestLink, GuestVisit, VisitState } from "./tables.js";
+import type {
+  Db,
+  GuestChatLine,
+  GuestLink,
+  GuestVisit,
+  VisitState,
+} from "./tables.js";
 
 const HOUR = 3_600_000;
 /** Without a sign of them for so long, a guest has to ask again. */
 const FORGOTTEN_AFTER = HOUR;
 /** A "no" ends with the call. This is for a call whose end nobody saw. */
 const NO_LASTS = 12 * HOUR;
+/** More of one call than anybody reads again. */
+const MOST_LINES = 500;
 /** Cleaned every hour, so nothing gets older than 7 days. */
 const KEEP = 7 * 24 * HOUR - HOUR;
 
@@ -130,6 +138,42 @@ export async function seen(db: Db, id: string, now: number): Promise<void> {
     .set({ seen_at: iso(now) })
     .where("id", "=", id)
     .execute();
+}
+
+/** Raises or lowers the hand of somebody who is in. Says if they are. */
+export async function setHand(
+  db: Db,
+  id: string,
+  hand: boolean,
+): Promise<boolean> {
+  const { numUpdatedRows } = await db
+    .updateTable("guest_visits")
+    .set({ hand })
+    .where("id", "=", id)
+    .where("state", "=", "IN")
+    .executeTakeFirst();
+  return numUpdatedRows > 0n;
+}
+
+export async function addLine(db: Db, line: GuestChatLine): Promise<void> {
+  await db.insertInto("guest_chat").values(line).execute();
+}
+
+/** The guests' last lines in this room, the oldest first. */
+export async function linesIn(
+  db: Db,
+  roomId: string,
+  since = "",
+): Promise<GuestChatLine[]> {
+  const rows = await db
+    .selectFrom("guest_chat")
+    .selectAll()
+    .where("room_id", "=", roomId)
+    .where("at", ">=", since)
+    .orderBy("at", "desc")
+    .limit(MOST_LINES)
+    .execute();
+  return rows.reverse();
 }
 
 /** Changes the state of a visit that is in one of `from`. Says if it was. */

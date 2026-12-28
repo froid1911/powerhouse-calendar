@@ -6,6 +6,7 @@
 import type { DocumentOf } from "document-model";
 import type { MeetingRoom } from "../../../document-models/meeting-room/index.js";
 import { isWallet } from "../../../lib/address.js";
+import { guestName } from "../../../lib/call-guests.js";
 import { publish } from "../bus.js";
 import {
   callId,
@@ -16,21 +17,25 @@ import {
   signGuestPass,
 } from "../livekit.js";
 import { linkState, type LinkChecks, type LinkState } from "./link-state.js";
-import { cleanName, freeName, guestName, memberName } from "./names.js";
+import { cleanName, cleanText, freeName, memberName } from "./names.js";
+import { News } from "./news.js";
 import { Pace } from "./pace.js";
 import { isInside, isTeam, isWaiting } from "./present.js";
-import { hashKey, newKey, newVisitId, openLink } from "./secrets.js";
+import { hashKey, newKey, newLineId, newVisitId, openLink } from "./secrets.js";
 import {
+  addLine,
   addVisit,
   iso,
+  linesIn,
   linkById,
   move,
   seen,
+  setHand,
   stateOf,
   visitOf,
   visitsIn,
 } from "./store.js";
-import type { Db, GuestLink, GuestVisit } from "./tables.js";
+import type { Db, GuestChatLine, GuestLink, GuestVisit } from "./tables.js";
 
 type RoomState = DocumentOf<typeof MeetingRoom>["state"]["global"];
 
@@ -106,10 +111,25 @@ export function tellRoom(link: Pick<GuestLink, "drive_id" | "room_id">): void {
 /** What the waiting are told. It names nobody. */
 type Hall = { link: LinkState; teamIsHere: boolean };
 
+/** A guest who is in the call right now, and all that was asked to know it. */
+type Present = {
+  db: Db;
+  visit: GuestVisit;
+  link: GuestLink;
+  meeting: Exclude<LinkState, { state: "GONE" }>;
+  identities: readonly string[];
+  now: number;
+};
+
 export class Door {
   private readonly byAddress = new Pace(20, TEN_MINUTES);
   private readonly byLink = new Pace(30, TEN_MINUTES);
   private readonly byVisit = new Pace(30, 60_000);
+  private readonly lines = new Pace(10, 10_000);
+  private readonly manyLines = new Pace(150, TEN_MINUTES);
+  private readonly hands = new Pace(10, 10_000);
+  /** For the guests in a call. The team's pages have the bus. */
+  readonly news = new News();
   private readonly halls = new Map<
     string,
     { at: number; hall: Promise<Hall> }
@@ -128,6 +148,7 @@ export class Door {
   stop(): void {
     for (const timer of this.closing.values()) clearTimeout(timer);
     this.closing.clear();
+    this.news.stop();
   }
 
   /** They ask for something, so their page is there. */
@@ -288,6 +309,87 @@ export class Door {
     };
   }
 
+  async chat(input: { key?: unknown; text?: unknown }): Promise<Reply> {
+    const at = await this.present(
+      input.key,
+      (id, now) => this.lines.allows(id, now) && this.manyLines.allows(id, now),
+    );
+    if ("status" in at) return at;
+    const cleaned = cleanText(input.text);
+    if ("error" in cleaned)
+      return refuse(400, cleaned.error, "This message can't be sent.");
+    const { db, visit, now } = at;
+    await addLine(db, {
+      id: newLineId(),
+      room_id: visit.room_id,
+      visit_id: visit.id,
+      name: visit.name,
+      text: cleaned.text,
+      at: iso(now),
+    });
+    return this.changed(at);
+  }
+
+  async hand(input: { key?: unknown; raised?: unknown }): Promise<Reply> {
+    const at = await this.present(input.key, (id, now) =>
+      this.hands.allows(id, now),
+    );
+    if ("status" in at) return at;
+    if (typeof input.raised !== "boolean")
+      return refuse(400, "RAISED", "Say whether the hand is up.");
+    const { db, visit } = at;
+    // The row says whose hand it is, and nothing in the question does.
+    if (!(await setHand(db, visit.id, input.raised)))
+      return { status: 409, body: { state: "LEFT" } };
+    return this.changed({ ...at, visit: { ...visit, hand: input.raised } });
+  }
+
+  /** Whoever writes or raises a hand has to be seen in the call. */
+  private async present(
+    key: unknown,
+    inPace: (visitId: string, now: number) => boolean,
+  ): Promise<Present | Reply> {
+    const db = await this.deps.db();
+    const found = await visitOf(db, key);
+    if (!found) return GONE;
+    const { visit, link } = found;
+    this.isHere(visit.id);
+    const now = Date.now();
+    const state = stateOf(visit, now);
+    if (state !== "IN") return { status: 409, body: { state } };
+    if (!inPace(visit.id, now))
+      return refuse(429, "TOO_FAST", "That was too fast. Wait a moment.", {
+        state,
+        retryAfter: 10,
+      });
+    const [meeting, identities] = await Promise.all([
+      linkState(link, this.deps.checks, now),
+      identitiesInCall(link.room_id),
+    ]);
+    if (meeting.state === "GONE") return GONE;
+    if (meeting.room.endedAt)
+      return { status: 409, body: { ...told(meeting), state: "OVER" } };
+    if (!identities) return tryAgain();
+    if (!identities.includes(visit.id))
+      return refuse(409, "NOT_IN_CALL", "You aren't in the call right now.", {
+        state,
+        retryAfter: 3,
+      });
+    return { db, visit, link, meeting, identities, now };
+  }
+
+  /** Tells everybody, and answers with the room as it is now. */
+  private async changed(at: Present): Promise<Reply> {
+    const { visit, link } = at;
+    const { reply, guests } = await this.roomNow(at);
+    tellRoom(link);
+    this.news.tell(
+      link.room_id,
+      guests.map(({ id }) => id).filter((id) => id !== visit.id),
+    );
+    return reply;
+  }
+
   /**
    * `closing` is said by a page that goes away, and no browser says whether it
    * loads again: they have left unless they ask for something soon.
@@ -353,26 +455,38 @@ export class Door {
     if (meeting.state === "GONE") return GONE;
     if (meeting.room.endedAt)
       return { status: 200, body: { ...told(meeting), state: "OVER" } };
-    const [identities, visits] = await Promise.all([
-      identitiesInCall(link.room_id),
+    const identities = await identitiesInCall(link.room_id);
+    const at = { db, visit, link, meeting, identities, now };
+    return (await this.roomNow(at)).reply;
+  }
+
+  private async roomNow(
+    at: Omit<Present, "identities"> & {
+      identities: Present["identities"] | null;
+    },
+  ): Promise<{ reply: Reply; guests: GuestVisit[] }> {
+    const { db, visit, link, identities, now } = at;
+    const [visits, lines] = await Promise.all([
       visitsIn(db, link.room_id, now),
+      // Nothing without a time: all that was ever said would be older.
+      visit.let_in_at ? linesIn(db, link.room_id, visit.let_in_at) : [],
     ]);
     const guests = visits.filter((one) => isInside(one, identities, now));
-    return {
-      status: 200,
-      body: {
-        state: "IN",
-        room: this.roomFor(visit, link, meeting, identities, guests),
-      },
-    };
+    const room = this.roomFor(at, guests, lines);
+    return { reply: { status: 200, body: { state: "IN", room } }, guests };
   }
 
   private roomFor(
-    visit: GuestVisit,
-    link: GuestLink,
-    { card, room }: Exclude<LinkState, { state: "GONE" }>,
-    identities: readonly string[] | null,
+    {
+      visit,
+      link,
+      meeting: { card, room },
+      identities,
+    }: Pick<Present, "visit" | "link" | "meeting"> & {
+      identities: Present["identities"] | null;
+    },
     guests: readonly GuestVisit[],
+    lines: readonly GuestChatLine[],
   ) {
     const nameOf = (id: string) => callId(link.room_id, id);
     const members = room.members.filter(
@@ -400,14 +514,32 @@ export class Door {
           isGuest: true,
         })),
       ],
-      chat: chatSince(room, visit.let_in_at).map((line) => ({
-        id: line.id,
-        callId: nameOf(line.authorId),
-        name: memberName(line.authorName),
-        text: line.text,
-        at: line.at,
-        isGuest: false,
-      })),
+      raisedHands: [
+        ...members
+          .filter(({ id }) => room.raisedHands.includes(id))
+          .map(({ id }) => nameOf(id)),
+        ...guests.filter(({ hand }) => hand).map(({ id }) => id),
+      ],
+      chat: [
+        ...chatSince(room, visit.let_in_at).map((line) => ({
+          id: line.id,
+          callId: nameOf(line.authorId),
+          name: memberName(line.authorName),
+          text: line.text,
+          at: line.at,
+          isGuest: false,
+        })),
+        ...lines.map((line) => ({
+          id: line.id,
+          callId: line.visit_id,
+          name: line.name,
+          text: line.text,
+          at: line.at,
+          isGuest: true,
+        })),
+      ]
+        .sort(byTime)
+        .slice(-MOST_LINES),
     };
   }
 }
@@ -415,7 +547,8 @@ export class Door {
 /** All dates of a repeating event share one chat, and it is never emptied. */
 function chatSince(room: RoomState, letInAt: string | null) {
   const since = Date.parse(letInAt ?? "");
-  return room.chat
-    .filter((line) => Date.parse(line.at) >= since)
-    .slice(-MOST_LINES);
+  return room.chat.filter((line) => Date.parse(line.at) >= since);
 }
+
+export const byTime = (one: { at: string }, other: { at: string }) =>
+  Date.parse(one.at) - Date.parse(other.at);

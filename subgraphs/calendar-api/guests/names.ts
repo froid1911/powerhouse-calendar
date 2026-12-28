@@ -1,4 +1,5 @@
-/** Names that strangers type, and what of the team's names a stranger sees. */
+/** What strangers type, and what of the team's names a stranger sees. */
+import { MOST_LETTERS } from "../../../lib/call-guests.js";
 
 const MAX_NAME = 40;
 /** Control, direction and invisible signs, and those that only look empty. */
@@ -17,6 +18,30 @@ export function cleanName(typed: unknown): string | null {
     .trim();
   const name = Array.from(seen).slice(0, MAX_NAME).join("").trim();
   return /[^\s\p{M}]/u.test(name) ? name : null;
+}
+
+/**
+ * Control signs, halves of letters, and those that turn the text around them
+ * the other way. The invisible ones stay: they hold emojis together.
+ */
+const UNWANTED = /(?!\n)\p{Cc}|\p{Cs}|[\u202a-\u202e\u2066-\u2069]/gu;
+
+/** A message as it is stored, or why it can't be. */
+export function cleanText(
+  typed: unknown,
+): { text: string } | { error: "EMPTY" | "TOO_LONG" } {
+  if (typeof typed !== "string") return { error: "EMPTY" };
+  const text = typed
+    .replace(/\r\n?/g, "\n")
+    .replace(/\t/g, " ")
+    .replace(UNWANTED, "")
+    .replace(/(\p{M}{4})\p{M}+/gu, "$1")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  if (!text.replace(UNSEEN, "").trim()) return { error: "EMPTY" };
+  return Array.from(text).length > MOST_LETTERS
+    ? { error: "TOO_LONG" }
+    : { text };
 }
 
 /** Cyrillic and Greek letters and digits, and the letters they look like. */
@@ -60,5 +85,3 @@ export function memberName(name: string): string {
   const shown = forGuests(name).trim();
   return /[\p{L}\p{N}]/u.test(shown) ? shown : "Member";
 }
-
-export const guestName = (name: string) => `${name} (guest)`;

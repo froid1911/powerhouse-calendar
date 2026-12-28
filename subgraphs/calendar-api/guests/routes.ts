@@ -49,6 +49,8 @@ export function openDoor(
     state: (input) => door.state(input),
     pass: (input) => door.pass(input),
     leave: (input) => door.leave(input),
+    chat: (input) => door.chat(input),
+    hand: (input) => door.hand(input),
   };
   return Object.entries(answers).map(([name, answer]) =>
     http.post(

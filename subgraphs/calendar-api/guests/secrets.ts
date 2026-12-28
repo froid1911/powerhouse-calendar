@@ -27,6 +27,7 @@ function sealOf(id: string): string | null {
 }
 
 export const newLinkId = () => random(12);
+export const newLineId = () => random(16);
 
 export function sealLink(id: string): string | null {
   const seal = sealOf(id);

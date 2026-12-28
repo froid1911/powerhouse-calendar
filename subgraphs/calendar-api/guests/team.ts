@@ -24,15 +24,22 @@ import {
   cleanUp,
   endVisits,
   iso,
+  linesIn,
   linkById,
   linkOfRoom,
   move,
   seen,
+  setHand,
   stopLink,
   unfinishedRooms,
   visitsIn,
 } from "./store.js";
-import type { GuestLink, GuestVisit, VisitState } from "./tables.js";
+import type {
+  GuestChatLine,
+  GuestLink,
+  GuestVisit,
+  VisitState,
+} from "./tables.js";
 
 const MOST_GUESTS = 10;
 /** Without anybody from the team for so long, the call is over for guests. */
@@ -182,6 +189,38 @@ export class Team {
       console.warn("[calendar-api] couldn't read a meeting's guests", error);
       return [];
     }
+  }
+
+  /** What guests wrote here in the last 7 days. Never throws either. */
+  async chatIn(roomId: string): Promise<GuestChatLine[]> {
+    if (!liveKitConfig().enabled) return [];
+    try {
+      return await linesIn(await this.deps.db(), roomId);
+    } catch (error) {
+      console.warn("[calendar-api] couldn't read what guests wrote", error);
+      return [];
+    }
+  }
+
+  /** The guests in the call ask for the room again. */
+  tellGuests(roomId: string, guests: readonly GuestVisit[]): void {
+    const inside = guests.filter(({ state }) => state === "IN");
+    this.door.news.tell(
+      roomId,
+      inside.map(({ id }) => id),
+    );
+  }
+
+  /** For hosts, as with the team's hands. Only the guest can raise it. */
+  async lowerHand(
+    { roomId, driveId }: Pick<Meeting, "roomId" | "driveId">,
+    guestId: string,
+  ): Promise<void> {
+    const db = await this.deps.db();
+    const visits = await visitsIn(db, roomId, Date.now());
+    if (!visits.some(({ id, hand }) => id === guestId && hand)) return;
+    await setHand(db, guestId, false);
+    tellRoom({ drive_id: driveId, room_id: roomId });
   }
 
   /** `names` are those of the team, whom a stranger could pretend to be. */

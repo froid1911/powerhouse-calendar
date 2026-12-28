@@ -30,7 +30,7 @@ export type RoomAnswer = {
   id: string;
   locked: boolean;
   members: Array<{ id: string }>;
-  chat: Array<{ authorId: string; text: string }>;
+  chat: Array<{ authorId: string; authorName: string; text: string }>;
   raisedHands: string[];
   callIds: Array<{ callId: string; id: string }>;
   guests: Array<{ id: string; name: string; state: string; sameName: boolean }>;
@@ -76,10 +76,12 @@ export const MUTATIONS = [...compiled.bindings.values()].flatMap((one) =>
   one.kind === "mutation" && "fieldName" in one ? [one.fieldName] : [],
 );
 
-/** Knows who is in which room and answers the three calls that we make. */
+/** Knows who is in which room and answers the four calls that we make. */
 export function standInLiveKit() {
   const rooms = new Map<string, Set<string>>();
   const asked: string[] = [];
+  /** Whom each message to guests went to. */
+  const told: string[][] = [];
   const state = { isAway: false };
   vi.stubEnv("LIVEKIT_URL", "wss://meet.test");
   vi.stubEnv("LIVEKIT_API_KEY", "key");
@@ -87,9 +89,11 @@ export function standInLiveKit() {
   vi.stubGlobal("fetch", async (url: string, init: { body: string }) => {
     if (state.isAway) throw new Error("no way there");
     const method = url.split("livekit.RoomService/")[1];
-    const { room, identity } = JSON.parse(init.body) as {
+    const { room, identity, ...message } = JSON.parse(init.body) as {
       room: string;
       identity?: string;
+      topic?: string;
+      destination_identities?: string[];
     };
     asked.push(method);
     const people = rooms.get(room);
@@ -97,6 +101,11 @@ export function standInLiveKit() {
       return Response.json({
         participants: [...(people ?? [])].map((one) => ({ identity: one })),
       });
+    if (method === "SendData") {
+      if (message.topic === "calendar-news")
+        told.push(message.destination_identities ?? []);
+      return Response.json({});
+    }
     const found =
       method === "DeleteRoom" ? rooms.delete(room) : people?.delete(identity!);
     return found
@@ -105,6 +114,7 @@ export function standInLiveKit() {
   });
   return {
     asked,
+    told,
     state,
     enter: (room: string, ...identities: string[]) => {
       rooms.set(room, new Set([...(rooms.get(room) ?? []), ...identities]));

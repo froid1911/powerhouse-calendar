@@ -22,6 +22,7 @@ import {
   standInLiveKit,
   useFakeClock,
   WIL,
+  type Answer,
 } from "../world.fixture.js";
 import type { Door } from "./door.js";
 import { openDoor } from "./routes.js";
@@ -66,6 +67,8 @@ const answer = async (letIn: boolean, by = OLA, at = 0) =>
 const letIn = (name?: string) => world.letIn(liveKit, OLA, link, name);
 const remove = (id: string) =>
   world.call("calendarRemoveFromRoom", OLA, { ...room, participantId: id });
+const write = (key: string | undefined, text: unknown) =>
+  world.ask("chat", { key, text });
 const inside = () => liveKit.inside("room-1");
 const say = (text: string, by = OLA) =>
   world.call("calendarSendRoomChat", by, { ...room, text });
@@ -268,7 +271,7 @@ describe("what a guest gets", () => {
       ...{ status: 200, state: "IN" },
       room: {
         ...{ title: "Standup", startsAt: null, endsAt: null, allDay: false },
-        ...{ locked: false, hand: false },
+        ...{ locked: false, hand: false, raisedHands: [] },
         you: { callId: anna.id, name: "Anna" },
         people: [
           { callId: ola, name: "Ola", isGuest: false },
@@ -595,10 +598,12 @@ describe("limits", () => {
     };
     openDoor({ post }, {} as Door);
     expect(asked).toEqual(
-      ["look", "knock", "state", "pass", "leave"].map((name) => [
-        `call/${name}`,
-        { auth: "public", body: "parsed", maxBodyBytes: 4096 },
-      ]),
+      ["look", "knock", "state", "pass", "leave", "chat", "hand"].map(
+        (name) => [
+          `call/${name}`,
+          { auth: "public", body: "parsed", maxBodyBytes: 4096 },
+        ],
+      ),
     );
   });
 });
@@ -677,6 +682,250 @@ describe("a restart or a second server", () => {
     // The "no" was for that call.
     expect(await state(waiting.key)).toMatchObject({ state: "LEFT" });
     expect(await state(key)).toMatchObject({ state: "LEFT" });
+  });
+});
+
+type Line = {
+  callId: string;
+  name: string;
+  text: string;
+  isGuest: boolean;
+};
+type Seen = { chat: Line[]; raisedHands: string[]; hand: boolean };
+const seenBy = (answer: Answer) => answer.room as Seen;
+const texts = (answer: Answer) =>
+  seenBy(answer).chat.map(({ name, text }) => `${name}: ${text}`);
+
+describe("messages", () => {
+  const forTeam = async (caller = OLA) =>
+    (await world.call("calendarRoom", caller, room)).chat.map(
+      ({ authorName, text }) => `${authorName}: ${text}`,
+    );
+
+  it("go both ways, in the order in which they were written", async () => {
+    const { key, id } = await letIn();
+    await say("Welcome");
+    await world.seconds(1);
+    const answer = await write(key, " Hello\nthere ");
+    expect(answer).toMatchObject({ status: 200, state: "IN" });
+    expect(texts(answer)).toEqual(["Ola: Welcome", "Anna: Hello\nthere"]);
+    expect(seenBy(answer).chat[1]).toMatchObject({ callId: id, isGuest: true });
+    await world.seconds(1);
+    await say("How are you?");
+    expect(await forTeam()).toEqual([
+      ...["Ola: Welcome", "Anna (guest): Hello\nthere", "Ola: How are you?"],
+    ]);
+    const { chat } = await world.call("calendarRoom", OLA, room);
+    expect(chat[1].authorId).toBe(id);
+    // The document never hears of it.
+    expect(world.stored("room-1")).not.toContain("there");
+  });
+
+  it("from before they came in are nobody's business", async () => {
+    await say("About Ben");
+    await world.seconds(1);
+    const anna = await letIn("Anna");
+    await world.seconds(1);
+    await write(anna.key, "Before Ben");
+    await world.seconds(1);
+    const ben = await letIn("Ben");
+    await world.seconds(1);
+    await write(anna.key, "Hello Ben");
+    expect(texts(await state(ben.key))).toEqual(["Anna: Hello Ben"]);
+    expect(texts(await state(anna.key))).toEqual([
+      ...["Anna: Before Ben", "Anna: Hello Ben"],
+    ]);
+  });
+
+  it("stay for the team when their writer is removed, for 7 days", async () => {
+    const { key, id } = await letIn();
+    await write(key, "Something bad");
+    await remove(id);
+    expect(await forTeam()).toEqual(["Anna (guest): Something bad"]);
+    const db = await world.tables();
+    await cleanUp(db, Date.parse("2027-03-08T14:00:00.000Z"));
+    expect(await forTeam()).toHaveLength(1);
+    await cleanUp(db, Date.parse("2027-03-09T14:00:00.000Z"));
+    expect(await forTeam()).toEqual([]);
+  });
+
+  it("are for the team and those in the call", async () => {
+    const { key } = await letIn();
+    await write(key, "Hello");
+    expect(await forTeam(MEL)).toHaveLength(1);
+    expect(await forTeam(REA)).toEqual([]);
+    expect(await forTeam(WIL)).toEqual([]);
+    await world.comeIn(liveKit, WIL);
+    expect(await forTeam(WIL)).toHaveLength(1);
+    await world.ask("leave", { key });
+    expect(await forTeam(ADA)).toHaveLength(1);
+  });
+
+  it("need somebody who is in the call", async () => {
+    const waits = await knock("Ben");
+    expect(await write(waits.key, "Hello")).toEqual({
+      ...{ status: 409, state: "WAITING" },
+    });
+    await answer(false);
+    expect(await write(waits.key, "Hello")).toEqual({
+      ...{ status: 409, state: "REFUSED" },
+    });
+    const { key, id } = await letIn();
+    liveKit.leave("room-1", id);
+    expect(await write(key, "Hello")).toMatchObject({
+      ...{ status: 409, error: "NOT_IN_CALL" },
+    });
+    liveKit.enter("room-1", id);
+    liveKit.state.isAway = true;
+    expect(await write(key, "Hello")).toMatchObject({ status: 503 });
+    liveKit.state.isAway = false;
+    await remove(id);
+    expect(await write(key, "Hello")).toEqual({
+      ...{ status: 409, state: "REMOVED" },
+    });
+    expect(await write("A".repeat(43), "Hello")).toEqual(GONE);
+    await world.call("calendarStopGuestLink", MEL, room);
+    expect(await write(key, "Hello")).toMatchObject({ status: 409 });
+    expect(await forTeam()).toEqual([]);
+  });
+
+  it("can't name another writer", async () => {
+    const { key } = await letIn("Anna");
+    const ben = await letIn("Ben");
+    await world.ask("chat", {
+      ...{ key, text: "Hello", name: "Ola", visit_id: ben.id, id: ben.id },
+      ...{ callId: ola, authorId: OLA, room_id: "room-2", at: "2020-01-01" },
+    });
+    const { chat } = seenBy(await state(ben.key));
+    expect(chat).toMatchObject([{ name: "Anna", isGuest: true }]);
+    expect(chat[0].callId).not.toBe(ben.id);
+  });
+
+  it("are text, up to 500 letters", async () => {
+    const { key } = await letIn();
+    for (const text of ["", " \u200b\n", 7, null, ["a"], { toString: "x" }])
+      expect(await write(key, text)).toMatchObject({
+        ...{ status: 400, error: "EMPTY" },
+      });
+    await world.seconds(10);
+    expect(await write(key, "a".repeat(501))).toMatchObject({
+      ...{ status: 400, error: "TOO_LONG" },
+    });
+    expect(texts(await write(key, "🎉".repeat(500)))).toHaveLength(1);
+  });
+
+  it("10 in 10 seconds and 150 in 10 minutes for each guest", async () => {
+    const { key } = await letIn("Anna");
+    const ben = await letIn("Ben");
+    for (let at = 0; at < 10; at += 1)
+      expect(await write(key, "a")).toMatchObject({ status: 200 });
+    expect(await write(key, "a")).toMatchObject({
+      ...{ status: 429, error: "TOO_FAST", state: "IN" },
+    });
+    expect(await write(ben.key, "a")).toMatchObject({ status: 200 });
+    for (let round = 1; round < 15; round += 1) {
+      vi.advanceTimersByTime(10_000);
+      for (let at = 0; at < 10; at += 1) await write(key, "a");
+    }
+    vi.advanceTimersByTime(10_000);
+    expect(await write(key, "a")).toMatchObject({ status: 429 });
+  });
+});
+
+describe("hands", () => {
+  const raise = (key: string, raised: unknown = true) =>
+    world.ask("hand", { key, raised });
+  const forTeam = async () =>
+    (await world.call("calendarRoom", OLA, room)).raisedHands;
+
+  it("are seen by everybody, both ways", async () => {
+    const anna = await letIn("Anna");
+    const ben = await letIn("Ben");
+    expect(await raise(anna.key)).toMatchObject({
+      ...{ status: 200, room: { hand: true, raisedHands: [anna.id] } },
+    });
+    expect(await forTeam()).toEqual([anna.id]);
+    await world.call("calendarSetHand", OLA, { ...room, raised: true });
+    expect(seenBy(await state(ben.key))).toMatchObject({
+      ...{ hand: false, raisedHands: [ola, anna.id] },
+    });
+    expect(await raise(anna.key, false)).toMatchObject({
+      ...{ room: { hand: false, raisedHands: [ola] } },
+    });
+  });
+
+  it("a guest moves only their own", async () => {
+    const anna = await letIn("Anna");
+    const ben = await letIn("Ben");
+    await raise(anna.key);
+    await world.ask("hand", {
+      ...{ key: ben.key, raised: false, id: anna.id, participantId: anna.id },
+    });
+    expect(await forTeam()).toEqual([anna.id]);
+    for (const raised of ["", "false", 0, null])
+      expect(await raise(anna.key, raised)).toMatchObject({ status: 400 });
+    expect(await forTeam()).toEqual([anna.id]);
+  });
+
+  it("a host lowers a guest's, and can't raise it", async () => {
+    const { key, id } = await letIn();
+    await raise(key);
+    const set = (by: string, raised: boolean) =>
+      world.call("calendarSetHand", by, { ...room, participantId: id, raised });
+    await world.comeIn(liveKit, MEL);
+    await expect(set(MEL, false)).rejects.toThrow("to control this meeting");
+    expect((await set(OLA, false)).raisedHands).toEqual([]);
+    expect(await state(key)).toMatchObject({ room: { hand: false } });
+    await expect(set(OLA, true)).rejects.toThrow("your own hand");
+  });
+
+  it("go down when the guest leaves", async () => {
+    const { key } = await letIn();
+    await raise(key);
+    await world.ask("leave", { key });
+    expect(await forTeam()).toEqual([]);
+  });
+
+  it("10 times in 10 seconds", async () => {
+    const { key } = await letIn();
+    for (let at = 0; at < 10; at += 1) await raise(key, at % 2 === 0);
+    expect(await raise(key)).toMatchObject({ status: 429, error: "TOO_FAST" });
+  });
+});
+
+describe("news for the guests in a call", () => {
+  it("goes to them alone, and not to who made it", async () => {
+    await say("Nobody to tell");
+    expect(liveKit.told).toEqual([]);
+    const anna = await letIn("Anna");
+    const ben = await letIn("Ben");
+    await knock("Cleo");
+    await say("Welcome");
+    expect(liveKit.told).toEqual([[anna.id, ben.id]]);
+    await world.seconds(2);
+    await write(anna.key, "Hello");
+    expect(liveKit.told.slice(1)).toEqual([[ben.id]]);
+  });
+
+  it("comes once a second at most, and not without the last change", async () => {
+    const { key, id } = await letIn();
+    for (let at = 0; at < 8; at += 1) await say(`Line ${at}`);
+    await write(key, "Hello");
+    expect(liveKit.told).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(liveKit.told).toEqual([[id], [id]]);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(liveKit.told).toHaveLength(2);
+  });
+
+  it("tells the team's pages at once", async () => {
+    const { key } = await letIn();
+    const lines = subscribe("drive-1");
+    await write(key, "Hello");
+    expect((await lines.next()).value).toMatchObject({
+      ...{ kind: "ROOM_UPDATED", roomId: "room-1" },
+    });
+    await lines.return?.();
   });
 });
 
@@ -775,7 +1024,10 @@ describe("what it costs", () => {
   it("a guest in the call, their pass, and leaving", async () => {
     const { key } = await letIn();
     expect(await count(() => state(key))).toEqual({
-      ...{ reads: 2, sql: 2, liveKit: 1 },
+      ...{ reads: 2, sql: 3, liveKit: 1 },
+    });
+    expect(await count(() => write(key, "Hello"))).toEqual({
+      ...{ reads: 2, sql: 4, liveKit: 1 },
     });
     expect(await count(() => pass(key))).toEqual({
       ...{ reads: 2, sql: 2, liveKit: 1 },
@@ -793,10 +1045,10 @@ describe("what it costs", () => {
     });
   });
 
-  it("a member's look at a room: nothing more without guests", async () => {
+  it("a member's look at a room: two short lists more", async () => {
     const look = () => world.call("calendarRoom", ADA, room);
-    expect(await count(look)).toMatchObject({ reads: 1, sql: 1 });
+    expect(await count(look)).toMatchObject({ reads: 1, sql: 2 });
     await knock();
-    expect(await count(look)).toMatchObject({ reads: 2, sql: 1 });
+    expect(await count(look)).toMatchObject({ reads: 2, sql: 2 });
   });
 });

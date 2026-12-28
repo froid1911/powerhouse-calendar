@@ -19,6 +19,7 @@ import { GraphQLError } from "graphql";
 import { Calendar } from "../../document-models/calendar/index.js";
 import { MeetingRoom } from "../../document-models/meeting-room/index.js";
 import { findById, isWallet, sameId, storedId } from "../../lib/address.js";
+import { guestName } from "../../lib/call-guests.js";
 import { driveIconToSet } from "../../lib/app-icon.js";
 import {
   actorId,
@@ -39,7 +40,7 @@ import {
   type GivenAccess,
   type TakenAccess,
 } from "./drive-access.js";
-import { Door, type GuestsDeps } from "./guests/door.js";
+import { byTime, Door, type GuestsDeps } from "./guests/door.js";
 import { readOnce, type Reads } from "./guests/link-state.js";
 import { memberName } from "./guests/names.js";
 import { openPage } from "./guests/page.js";
@@ -789,6 +790,7 @@ export class CalendarApiSubgraph extends Subgraph {
     roomId: string,
     room: RoomState,
     identities: readonly string[] | null = null,
+    isNews = false,
   ) {
     const dto = roomDto(
       roomId,
@@ -799,16 +801,45 @@ export class CalendarApiSubgraph extends Subgraph {
           )
         : room.members,
     );
-    const guests = await this.team.guestsIn(roomId, identities);
-    if (guests.length === 0) return { ...dto, guests: [] };
+    const [guests, lines] = await Promise.all([
+      this.team.guestsIn(roomId, identities),
+      this.team.chatIn(roomId),
+    ]);
+    if (isNews) this.team.tellGuests(roomId, guests);
+    if (guests.length === 0 && lines.length === 0)
+      return { ...dto, guests: [] };
     const { read } = request.clients;
     const [driveId] = await this.drivesOf(read, roomId);
     const calendar = driveId ? await this.findCalendar(read, driveId) : null;
     const members = calendar?.state.global.members ?? [];
-    if (!findById(members, actor)) return { ...dto, guests: [] };
+    const isMember = findById(members, actor) !== null;
+    // Others see what guests say and do while they are in the call with them.
+    if (!isMember && !findById(room.members, actor))
+      return { ...dto, guests: [] };
+    const mixed = {
+      ...dto,
+      chat: [
+        ...dto.chat,
+        ...lines.map((line) => ({
+          id: line.id,
+          authorId: line.visit_id,
+          // Up to 1.0.10 a page has only the name to tell them by.
+          authorName: guestName(line.name),
+          text: line.text,
+          at: line.at,
+        })),
+      ].sort(byTime),
+      raisedHands: [
+        ...dto.raisedHands,
+        ...guests
+          .filter(({ state, hand }) => state === "IN" && hand)
+          .map(({ id }) => id),
+      ],
+    };
+    if (!isMember) return { ...mixed, guests: [] };
     const names = [...members, ...room.members].map(({ name }) => name);
     return {
-      ...dto,
+      ...mixed,
       guests: guests.map((guest) => this.team.guestDto(guest, names)),
     };
   }
@@ -833,6 +864,8 @@ export class CalendarApiSubgraph extends Subgraph {
       loaded.actor,
       loaded.roomId,
       updated.state.global,
+      null,
+      true,
     );
   }
 
@@ -1719,7 +1752,7 @@ export class CalendarApiSubgraph extends Subgraph {
       }),
       schema.mutation("calendarSetHand", {
         description:
-          "Raises or lowers the caller's hand. A host can lower anyone's.",
+          "Raises or lowers the caller's hand. A host can lower anyone's, also a guest's.",
         args: {
           ...room,
           raised: ph.Boolean({ required: true }),
@@ -1733,6 +1766,20 @@ export class CalendarApiSubgraph extends Subgraph {
             (caller) =>
               args.participantId != null && !sameId(args.participantId, caller),
           );
+          if (args.participantId != null && isGuestId(args.participantId)) {
+            subgraph.assertHost(loaded);
+            if (args.raised)
+              throw badInput("You can only raise your own hand.");
+            await subgraph.team.lowerHand(loaded, args.participantId);
+            return subgraph.roomFor(
+              request,
+              loaded.actor,
+              loaded.roomId,
+              loaded.room,
+              null,
+              true,
+            );
+          }
           const id =
             args.participantId == null
               ? loaded.actor
