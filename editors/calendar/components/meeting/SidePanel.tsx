@@ -1,7 +1,7 @@
 import { Toggle } from "./Toggle.js";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { CalendarRoom } from "../../lib/api.js";
 import type { Person } from "../../lib/livekit.js";
+import type { RoomInCall } from "../../lib/meeting-host.js";
 import { formatTime } from "../../lib/schedule.js";
 import { Icon } from "../icons.js";
 import { Avatar, Button, IconButton, Input } from "../ui.js";
@@ -30,11 +30,11 @@ export function SidePanel({
   onAllowGuests,
 }: {
   panel: Panel;
-  room: CalendarRoom;
+  room: RoomInCall;
   people: Person[];
   myId: string;
   isHost: boolean;
-  link: string;
+  link: string | null;
   onClose: () => void;
   onSend: (text: string) => Promise<boolean>;
   onCopy: () => void;
@@ -140,7 +140,7 @@ function Chat({
   myId,
   onSend,
 }: {
-  room: CalendarRoom;
+  room: RoomInCall;
   myId: string;
   onSend: (text: string) => Promise<boolean>;
 }) {

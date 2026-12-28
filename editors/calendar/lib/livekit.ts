@@ -194,6 +194,8 @@ export type JoinOptions = {
   title: string;
   micOn: boolean;
   cameraOn: boolean;
+  /** Somebody without an account, who came with a link. */
+  isGuest?: boolean;
   /** Runs when the page closes during the call. */
   onPageClose: () => void;
 };
@@ -225,7 +227,11 @@ export async function connectCall(options: JoinOptions): Promise<void> {
       options.pass,
       (pass, open) =>
         openRoom(livekit, pass, open, options, left, watches, reconnect),
-      { left, waiting: (waiting) => set({ waiting }) },
+      {
+        left,
+        waiting: (waiting) => set({ waiting }),
+        isGuest: options.isGuest,
+      },
     );
     if (left.aborted || !room) throw new CallCancelled();
     set({ status: "connected", waiting: null });

@@ -36,7 +36,11 @@ type Problem = {
 };
 
 /** What went wrong, in words, and whether another try can help. */
-export function connectProblem(error: unknown, online = true): Problem {
+export function connectProblem(
+  error: unknown,
+  online = true,
+  isGuest = false,
+): Problem {
   const {
     reasonName,
     status,
@@ -53,7 +57,9 @@ export function connectProblem(error: unknown, online = true): Problem {
     };
   if (reasonName === "NotAllowed")
     return {
-      text: "The video server refused to let you in. Whoever runs this Switchboard needs to check LIVEKIT_API_KEY and LIVEKIT_API_SECRET.",
+      text: isGuest
+        ? "The video server refused to let you in. Tell the person who invited you."
+        : "The video server refused to let you in. Whoever runs this Switchboard needs to check LIVEKIT_API_KEY and LIVEKIT_API_SECRET.",
       meanwhile: null,
     };
   if (!online)
@@ -113,12 +119,15 @@ export async function keepTrying<Pass, Call>(
   {
     left,
     waiting,
+    isGuest,
     wait = sleep,
   }: {
     /** Aborted when the reader leaves. */
     left: AbortSignal;
     /** Another try follows. */
     waiting: (meanwhile: string) => void;
+    /** They can't look after the server. */
+    isGuest?: boolean;
     wait?: (ms: number, left: AbortSignal) => Promise<void>;
   },
 ): Promise<Call> {
@@ -143,6 +152,7 @@ export async function keepTrying<Pass, Call>(
       const { text, meanwhile, answers } = connectProblem(
         error,
         globalThis.navigator?.onLine !== false,
+        isGuest,
       );
       if (meanwhile === null || tries === TRIES.length - 1)
         throw new Error(text + codeOf(error));

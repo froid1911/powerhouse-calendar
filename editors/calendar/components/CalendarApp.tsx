@@ -19,7 +19,8 @@ import {
   type Entry,
   type ScheduleView,
 } from "../lib/schedule.js";
-import { messageOf, useCalendar } from "../lib/use-calendar.js";
+import { messageOf } from "../lib/page.js";
+import { useCalendar } from "../lib/use-calendar.js";
 import { useDriveIcon } from "../lib/use-drive-icon.js";
 import { useReminders } from "../lib/use-reminders.js";
 import { sameId } from "../../../lib/address.js";

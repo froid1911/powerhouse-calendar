@@ -1,0 +1,177 @@
+/* The calendar's own look. The app and the guests' page both import it. */
+
+/* The palette. It follows Connect's light and dark theme. */
+.cal-app {
+  --cal-canvas: #f3f6fb;
+  --cal-surface: #ffffff;
+  --cal-raised: #ffffff;
+  --cal-hover: #e9eef6;
+  --cal-line: #dde3ec;
+  --cal-ink: #1c2230;
+  --cal-dim: #596275;
+  --cal-accent: #1857c4;
+  --cal-on-accent: #ffffff;
+  --cal-soft: #d6e4ff;
+  --cal-on-soft: #0b2f73;
+  --cal-now: #d3352b;
+  --cal-danger: #b3261e;
+  --cal-off: rgb(28 34 48 / 0.035);
+  --cal-shadow: 0 1px 2px rgb(20 30 55 / 0.12), 0 8px 28px rgb(20 30 55 / 0.16);
+  color: var(--cal-ink);
+  color-scheme: light;
+}
+:root.dark .cal-app {
+  --cal-canvas: #11141b;
+  --cal-surface: #181c25;
+  --cal-raised: #222734;
+  --cal-hover: #2a3040;
+  --cal-line: #2c3241;
+  --cal-ink: #e7eaf2;
+  --cal-dim: #a1a9bb;
+  --cal-accent: #a9c7ff;
+  --cal-on-accent: #0a2a66;
+  --cal-soft: #26407a;
+  --cal-on-soft: #dbe7ff;
+  --cal-now: #ff8a80;
+  --cal-danger: #ffb4ab;
+  --cal-off: rgb(0 0 0 / 0.2);
+  --cal-shadow: 0 1px 3px rgb(0 0 0 / 0.5), 0 12px 36px rgb(0 0 0 / 0.5);
+  color-scheme: dark;
+}
+
+/* Event colours: full strength on light, pastel with dark ink on dark. */
+.cal-app [data-hue] {
+  --hue: #2264d1;
+  --hue-ink: #ffffff;
+}
+.cal-app [data-hue="leaf"] {
+  --hue: #1d7a45;
+}
+.cal-app [data-hue="grape"] {
+  --hue: #7a3fb8;
+}
+.cal-app [data-hue="coral"] {
+  --hue: #c2452a;
+}
+.cal-app [data-hue="sun"] {
+  --hue: #f2b52c;
+  --hue-ink: #392600;
+}
+.cal-app [data-hue="rose"] {
+  --hue: #c2306f;
+}
+.cal-app [data-hue="slate"] {
+  --hue: #566075;
+}
+:root.dark .cal-app [data-hue] {
+  --hue: #9dc0fb;
+  --hue-ink: #0c2652;
+}
+:root.dark .cal-app [data-hue="leaf"] {
+  --hue: #8fd3a8;
+  --hue-ink: #07331b;
+}
+:root.dark .cal-app [data-hue="grape"] {
+  --hue: #cfaef2;
+  --hue-ink: #331056;
+}
+:root.dark .cal-app [data-hue="coral"] {
+  --hue: #f6ab97;
+  --hue-ink: #4a1408;
+}
+:root.dark .cal-app [data-hue="sun"] {
+  --hue: #f4d07c;
+  --hue-ink: #3a2700;
+}
+:root.dark .cal-app [data-hue="rose"] {
+  --hue: #f3a7c7;
+  --hue-ink: #4c0b29;
+}
+:root.dark .cal-app [data-hue="slate"] {
+  --hue: #b8c0d1;
+  --hue-ink: #1f2634;
+}
+
+.cal-event {
+  background: var(--hue);
+  color: var(--hue-ink);
+}
+/* An invitation without an answer is only an outline. */
+.cal-event[data-answer="none"] {
+  background: var(--cal-surface);
+  color: var(--cal-ink);
+  box-shadow: inset 0 0 0 1.5px var(--hue);
+}
+.cal-event[data-answer="maybe"] {
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--hue) 0 7px,
+    color-mix(in oklab, var(--hue) 82%, var(--cal-surface)) 7px 14px
+  );
+}
+.cal-event[data-answer="no"] {
+  background: var(--cal-surface);
+  color: var(--cal-dim);
+  box-shadow: inset 0 0 0 1px var(--cal-line);
+  text-decoration: line-through;
+}
+
+.cal-app :focus-visible {
+  outline: 2px solid var(--cal-accent);
+  outline-offset: 2px;
+}
+
+/* The call always has a dark stage, so faces and shared screens stand out. */
+.cal-stage {
+  --cal-canvas: #14161b;
+  --cal-surface: #1e2128;
+  --cal-raised: #2a2e38;
+  --cal-hover: #363b47;
+  --cal-line: #363b47;
+  --cal-ink: #eceef4;
+  --cal-dim: #a9b0c0;
+  --cal-accent: #a9c7ff;
+  --cal-on-accent: #0a2a66;
+  --cal-soft: #26407a;
+  --cal-on-soft: #dbe7ff;
+  --cal-danger: #ffb4ab;
+  --cal-shadow: 0 12px 36px rgb(0 0 0 / 0.55);
+  background: var(--cal-canvas);
+  color: var(--cal-ink);
+  color-scheme: dark;
+}
+
+@keyframes cal-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+@keyframes cal-float {
+  0% {
+    opacity: 0;
+    transform: translateY(20px) scale(0.6);
+  }
+  15% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-240px);
+  }
+}
+.cal-pop {
+  animation: cal-pop 120ms ease-out;
+}
+.cal-float {
+  animation: cal-float 4s ease-out forwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cal-pop {
+    animation: none;
+  }
+  .cal-float {
+    animation-name: none;
+  }
+}

@@ -1,6 +1,6 @@
 import type {
   ButtonHTMLAttributes,
-  InputHTMLAttributes,
+  ComponentProps,
   ReactNode,
   SelectHTMLAttributes,
 } from "react";
@@ -64,10 +64,7 @@ export function IconButton({
 const FIELD =
   "h-10 w-full min-w-0 rounded-lg border border-(--cal-line) bg-(--cal-surface) px-3 text-sm text-(--cal-ink) placeholder:text-(--cal-dim)";
 
-export function Input({
-  className = "",
-  ...props
-}: InputHTMLAttributes<HTMLInputElement>) {
+export function Input({ className = "", ...props }: ComponentProps<"input">) {
   return <input className={`${FIELD} ${className}`} {...props} />;
 }
 

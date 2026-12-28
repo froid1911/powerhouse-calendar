@@ -16,6 +16,7 @@ import {
   type CalendarSnapshot,
 } from "./api.js";
 import { useIdentity, type Identity } from "./identity.js";
+import { isPageHidden, messageOf } from "./page.js";
 import { dateOf, type Entry } from "./schedule.js";
 
 /** Catches changes that reach the document without the API, such as another tool's. */
@@ -24,10 +25,6 @@ const REFRESH_MS = 60_000;
 const HIDDEN_REFRESH_MS = 5 * 60_000;
 /** Prevents back-to-back visibilitychange + focus events from fetching twice. */
 const PASSIVE_COOLDOWN_MS = 2_000;
-
-export function isPageHidden(): boolean {
-  return typeof document !== "undefined" && document.hidden;
-}
 
 /**
  * Starts live updates and passive fallback polling for a calendar. A hidden
@@ -110,9 +107,6 @@ export type Calendar = {
   /** The link that opens this calendar with one date of an event. */
   eventLink: (entry: Entry) => string;
 };
-
-export const messageOf = (error: unknown) =>
-  error instanceof Error ? error.message : "Something went wrong. Try again.";
 
 export function useCalendar(): Calendar {
   const base = useGraphqlBase();

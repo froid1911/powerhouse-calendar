@@ -5,7 +5,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { CalendarApi, CalendarRoom } from "../../lib/api.js";
+import type { CalendarRoom } from "../../lib/api.js";
 import { CallCancelled } from "../../lib/connect.js";
 import {
   connectCall,
@@ -22,12 +22,13 @@ import {
   subscribeCall,
   type CallEnd,
 } from "../../lib/livekit.js";
+import type {
+  MeetingApi,
+  MeetingHost,
+  RoomInCall,
+} from "../../lib/meeting-host.js";
+import { isPageHidden, messageOf } from "../../lib/page.js";
 import { formatTime } from "../../lib/schedule.js";
-import {
-  isPageHidden,
-  messageOf,
-  type Calendar,
-} from "../../lib/use-calendar.js";
 import { useNow } from "../../lib/use-now.js";
 import { Icon } from "../icons.js";
 import { Button, IconButton, Notice, Spinner, useDismiss } from "../ui.js";
@@ -98,7 +99,7 @@ export function startLobbyPoll(
 
 /** The room document of a meeting, kept current. */
 function useRoom(
-  api: CalendarApi | null,
+  api: MeetingApi | null,
   roomId: string,
   active: boolean,
   poll: boolean,
@@ -155,7 +156,7 @@ export function Meeting({
   onClose,
   onMinimize,
 }: {
-  calendar: Calendar;
+  calendar: MeetingHost;
   roomId: string;
   onClose: () => void;
   /** Goes back to the calendar and stays in the call. */
@@ -177,7 +178,7 @@ export function Meeting({
 
   const change = useCallback(
     async (
-      action: (api: CalendarApi) => Promise<CalendarRoom>,
+      action: (api: MeetingApi) => Promise<CalendarRoom>,
     ): Promise<boolean> => {
       if (!api) return false;
       try {
@@ -332,7 +333,7 @@ export function Meeting({
   );
 }
 
-function Centered({ children }: { children: React.ReactNode }) {
+export function Centered({ children }: { children: React.ReactNode }) {
   return (
     <div className="grid size-full place-items-center p-6 text-center">
       <div>{children}</div>
@@ -340,7 +341,8 @@ function Centered({ children }: { children: React.ReactNode }) {
   );
 }
 
-function InCall({
+/** The call itself. A guest's page shows the same one. */
+export function InCall({
   room,
   myId,
   isHost,
@@ -351,14 +353,16 @@ function InCall({
   onEnd,
   onMinimize,
 }: {
-  room: CalendarRoom;
+  room: RoomInCall;
   myId: string;
   isHost: boolean;
-  link: string;
-  change: (
-    action: (api: CalendarApi) => Promise<CalendarRoom>,
+  /** For passing on. Without one, nothing offers it. */
+  link: string | null;
+  /** Without it there are no messages and no raised hands. */
+  change?: (
+    action: (api: MeetingApi) => Promise<CalendarRoom>,
   ) => Promise<boolean>;
-  notify: Calendar["notify"];
+  notify: MeetingHost["notify"];
   onLeave: () => void;
   onEnd: () => void;
   onMinimize?: () => void;
@@ -429,6 +433,7 @@ function InCall({
   }, [settings]);
 
   const copyLink = () => {
+    if (!link) return;
     navigator.clipboard.writeText(link).then(
       () => notify("Link copied"),
       () => notify("The link couldn't be copied", "error"),
@@ -496,7 +501,7 @@ function InCall({
               </span>
             ))}
           </div>
-          {call.people.length === 1 && !panel && !call.screenOn && (
+          {link && call.people.length === 1 && !panel && !call.screenOn && (
             <div className="cal-pop absolute bottom-4 left-4 z-10 max-w-80 rounded-2xl bg-(--cal-surface) p-5 text-sm shadow-(--cal-shadow) max-sm:hidden!">
               <p className="text-base font-medium">You're the only one here</p>
               <p className="mt-1 text-(--cal-dim)">
@@ -523,18 +528,21 @@ function InCall({
             link={link}
             onClose={() => togglePanel(null)}
             onCopy={copyLink}
-            onSend={(text) => change((api) => api.sendRoomChat(room.id, text))}
+            onSend={async (text) =>
+              (await change?.((api) => api.sendRoomChat(room.id, text))) ??
+              false
+            }
             onRemove={(id) =>
-              void change((api) => api.removeFromRoom(room.id, id))
+              void change?.((api) => api.removeFromRoom(room.id, id))
             }
             onLowerHand={(id) =>
-              void change((api) => api.setHand(room.id, false, id))
+              void change?.((api) => api.setHand(room.id, false, id))
             }
             onLock={(locked) =>
-              void change((api) => api.updateRoom(room.id, { locked }))
+              void change?.((api) => api.updateRoom(room.id, { locked }))
             }
             onAllowGuests={(allowGuests) =>
-              void change((api) => api.updateRoom(room.id, { allowGuests }))
+              void change?.((api) => api.updateRoom(room.id, { allowGuests }))
             }
           />
         )}
@@ -608,12 +616,16 @@ function InCall({
               </Popup>
             )}
           </div>
-          <RoundButton
-            icon="hand"
-            label={handUp ? "Lower your hand" : "Raise your hand"}
-            on={handUp}
-            onClick={() => void change((api) => api.setHand(room.id, !handUp))}
-          />
+          {change && (
+            <RoundButton
+              icon="hand"
+              label={handUp ? "Lower your hand" : "Raise your hand"}
+              on={handUp}
+              onClick={() =>
+                void change((api) => api.setHand(room.id, !handUp))
+              }
+            />
+          )}
           <div className="relative">
             <button
               type="button"
@@ -666,13 +678,15 @@ function InCall({
               className="max-sm:hidden!"
             />
           )}
-          <IconButton
-            icon="info"
-            label="Meeting details"
-            aria-pressed={panel === "info"}
-            onClick={() => togglePanel("info")}
-            className="aria-pressed:text-(--cal-accent) max-sm:hidden!"
-          />
+          {link && (
+            <IconButton
+              icon="info"
+              label="Meeting details"
+              aria-pressed={panel === "info"}
+              onClick={() => togglePanel("info")}
+              className="aria-pressed:text-(--cal-accent) max-sm:hidden!"
+            />
+          )}
           <span className="relative">
             <IconButton
               icon="people"
@@ -683,16 +697,18 @@ function InCall({
             />
             <Count value={call.people.length} />
           </span>
-          <span className="relative">
-            <IconButton
-              icon="chat"
-              label={unread ? `Messages, ${unread} new` : "Messages"}
-              aria-pressed={panel === "chat"}
-              onClick={() => togglePanel("chat")}
-              className="aria-pressed:text-(--cal-accent)"
-            />
-            {unread > 0 && <Count value={unread} strong />}
-          </span>
+          {change && (
+            <span className="relative">
+              <IconButton
+                icon="chat"
+                label={unread ? `Messages, ${unread} new` : "Messages"}
+                aria-pressed={panel === "chat"}
+                onClick={() => togglePanel("chat")}
+                className="aria-pressed:text-(--cal-accent)"
+              />
+              {unread > 0 && <Count value={unread} strong />}
+            </span>
+          )}
         </div>
       </footer>
     </div>
