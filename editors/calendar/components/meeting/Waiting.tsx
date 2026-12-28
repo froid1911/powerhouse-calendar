@@ -67,11 +67,13 @@ export function WaitingCard({
       className="cal-pop mx-3 mt-3 flex shrink-0 flex-wrap items-center justify-end gap-x-4 gap-y-2 self-center rounded-2xl bg-(--cal-raised) py-2.5 pr-2.5 pl-4 text-sm shadow-(--cal-shadow) sm:max-w-xl"
     >
       <span className="flex min-w-0 grow items-center gap-3">
-        <Avatar
-          id={guest.id}
-          name={guest.name}
-          className="size-9 text-xs max-sm:hidden!"
-        />
+        {isOne && (
+          <Avatar
+            id={guest.id}
+            name={guest.name}
+            className="size-9 text-xs max-sm:hidden!"
+          />
+        )}
         <span className="min-w-0">
           <strong className="block font-medium [overflow-wrap:anywhere]">
             {text}
