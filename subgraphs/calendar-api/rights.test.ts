@@ -9,6 +9,7 @@ import {
   OLA,
   REA,
   setUpWorld,
+  standInLiveKit,
   WIL,
 } from "./world.fixture.js";
 
@@ -98,6 +99,12 @@ const COMMANDS: Record<
   },
   calendarMakeGuestLink: { args: room, may: [OLA, ADA, MEL] },
   calendarStopGuestLink: { args: room, may: [OLA, ADA, MEL] },
+  // Below, a guest waits for the answer.
+  calendarAnswerGuest: {
+    args: { ...room, letIn: true },
+    may: [OLA, ADA, MEL, GIL],
+    inCall: true,
+  },
 };
 
 const PEOPLE = { OLA, ADA, MEL, GIL, REA, WIL, NIL };
@@ -109,27 +116,35 @@ it("knows every command", () => {
 describe.each(["READ", "WRITE"] as const)("members have %s", (level) => {
   describe.each(Object.entries(COMMANDS))("%s", (name, command) => {
     it.each(Object.entries(PEOPLE))("for %s", async (_who, person) => {
-      vi.stubEnv("LIVEKIT_URL", "wss://meet.test");
-      vi.stubEnv("LIVEKIT_API_KEY", "key");
-      vi.stubEnv("LIVEKIT_API_SECRET", "secret");
-      vi.stubGlobal("fetch", async () => Response.json({}));
+      const liveKit = standInLiveKit();
       const world = setUpWorld(level);
       if (command.inCall && command.may.includes(person)) {
-        await world.call("calendarJoinRoom", person, { ...room, name: "Me" });
+        await world.comeIn(liveKit, person);
       }
+      const args = { ...command.args };
+      if (name === "calendarAnswerGuest") {
+        const link = await world.makeLink(OLA);
+        await world.ask("knock", { link, name: "Anna" });
+        const { guests } = await world.call("calendarRoom", OLA, room);
+        args.guestId = guests[0].id;
+      }
+      const rows = () => world.guestRows();
       const before = ["cal-1", "room-1"].map(world.stored);
+      const guestsBefore = await rows();
       // Setting up is asked of the drive, not of the calendar.
       const may =
         command.may.includes(person) ||
         (name === "calendarSetUp" &&
           level === "WRITE" &&
           [ADA, MEL, GIL].includes(person));
-      const done = world.call(name, person, command.args);
+      const done = world.call(name, person, args);
       if (may) await done;
       else {
         await expect(done).rejects.toThrow();
         expect(["cal-1", "room-1"].map(world.stored)).toEqual(before);
+        expect(await rows()).toEqual(guestsBefore);
       }
+      await world.restart();
       vi.unstubAllGlobals();
       vi.unstubAllEnvs();
     });

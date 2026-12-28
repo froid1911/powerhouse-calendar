@@ -90,6 +90,9 @@ describe("a link, line by line", () => {
     clock("2027-03-01T09:00:00Z");
     const link = await world.makeLink();
     expect(await look(link)).toMatchObject({ state: "EARLY", startsAt: START });
+    expect(await world.ask("knock", { link, name: "Anna" })).toMatchObject({
+      ...{ status: 409, state: "EARLY", startsAt: START },
+    });
   });
 
   it("two hours after the end: over", async () => {
@@ -237,6 +240,9 @@ describe("a link, line by line", () => {
     const link = await world.makeLink();
     world.change("room-1", [MeetingRoom.actions.updateRoom({ locked: true })]);
     expect(await look(link)).toMatchObject({ state: "LOCKED" });
+    expect(await world.ask("knock", { link, name: "Anna" })).toMatchObject({
+      ...{ status: 409, state: "LOCKED" },
+    });
   });
 });
 
@@ -298,7 +304,8 @@ describe("a link never opens", () => {
     expect(await look(link)).toEqual(GONE);
     await expect(world.makeLink()).rejects.toThrow("aren't set up");
     expect(await world.call("calendarGuestLink", MEL, room)).toBeNull();
-    await world.call("calendarRoom", MEL, room);
+    const seen = await world.call("calendarRoom", MEL, room);
+    expect(seen.guests).toEqual([]);
     await world.call("calendarEndRoom", OLA, room);
   });
 

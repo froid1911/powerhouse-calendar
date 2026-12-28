@@ -29,7 +29,7 @@ import {
 } from "./access.js";
 import { offerAssistant } from "./assistant.js";
 import { publish, subscribe } from "./bus.js";
-import { CallKeeper, type Gone } from "./call-keeper.js";
+import { CallKeeper, type Gone, type Verdict } from "./call-keeper.js";
 import type { CalendarBusEvent, CalendarBusKind } from "./bus.js";
 import {
   giveAccess,
@@ -40,7 +40,10 @@ import {
   type TakenAccess,
 } from "./drive-access.js";
 import { Door, type GuestsDeps } from "./guests/door.js";
+import { readOnce, type Reads } from "./guests/link-state.js";
+import { memberName } from "./guests/names.js";
 import { GUEST_PAGE, openDoor } from "./guests/routes.js";
+import { isGuestId } from "./guests/secrets.js";
 import {
   GUESTS_NAMESPACE,
   setUpTables,
@@ -78,7 +81,6 @@ type RoomState = RoomDocument["state"]["global"];
 type Attendee = Parameters<
   typeof Calendar.actions.createEvent
 >[0]["attendees"][number];
-type ReadClient = Context["clients"]["read"];
 type Actions = Parameters<
   NonNullable<Context["clients"]["write"]>["execute"]
 >[2];
@@ -138,6 +140,12 @@ function badInput(message: string): GraphQLError {
 
 function notAMember(message: string): GraphQLError {
   return new GraphQLError(message, { extensions: { code: "FORBIDDEN" } });
+}
+
+function notInRoom(): GraphQLError {
+  return new GraphQLError("Join the meeting first.", {
+    extensions: { code: "NOT_IN_ROOM" },
+  });
 }
 
 function oneOf<const T extends string>(
@@ -306,7 +314,7 @@ export class CalendarApiSubgraph extends Subgraph {
 
   private get calls(): CallKeeper {
     return (this.callKeeper ??= new CallKeeper(
-      (roomId, identities, gone) => this.unwantedIn(roomId, identities, gone),
+      (roomId, identities, gone) => this.judge(roomId, identities, gone),
       PASS_SECONDS * 1000,
     ));
   }
@@ -337,6 +345,7 @@ export class CalendarApiSubgraph extends Subgraph {
         const { pathname } = new URL(this.http.baseUrl, "http://localhost");
         return `${pathname.replace(/\/$/, "")}/${GUEST_PAGE}`;
       },
+      watch: (roomId) => this.calls.watch(roomId),
     };
   }
 
@@ -345,7 +354,29 @@ export class CalendarApiSubgraph extends Subgraph {
   }
 
   private get team(): Team {
-    return (this.guestTeam ??= new Team(this.guestsDeps));
+    return (this.guestTeam ??= new Team(this.guestsDeps, this.door));
+  }
+
+  /** Who has to go: first of the team, then of its guests. */
+  private async judge(
+    roomId: string,
+    identities: readonly string[],
+    gone?: Gone,
+  ): Promise<Verdict> {
+    const read = readOnce(this.readClient);
+    const out =
+      identities.length > 0
+        ? await this.unwantedIn(read, roomId, identities, gone)
+        : [];
+    try {
+      const [driveId = ""] = await this.drivesOf(read, roomId);
+      const stay = identities.filter((one) => !out.includes(one));
+      const guests = await this.team.check(driveId, roomId, stay, read);
+      return { ...guests, out: [...out, ...guests.out] };
+    } catch (error) {
+      console.warn("[calendar-api] couldn't check a call's guests", error);
+      return { out, goOn: true };
+    }
   }
 
   /**
@@ -354,13 +385,13 @@ export class CalendarApiSubgraph extends Subgraph {
    * there with write access, as on the way in.
    */
   private async unwantedIn(
+    read: Reads,
     roomId: string,
     identities: readonly string[],
     gone?: Gone,
   ): Promise<string[]> {
     // A Switchboard that is open to everyone only takes out who was removed.
     if (!gone && !this.checksIdentity()) return [];
-    const read = this.readClient;
     const [driveId] = await this.drivesOf(read, roomId);
     if (gone) {
       return gone.driveId === driveId
@@ -409,10 +440,7 @@ export class CalendarApiSubgraph extends Subgraph {
   }
 
   /** The drives that hold a document. Loads no documents. */
-  private async drivesOf(
-    read: ReadClient,
-    documentId: string,
-  ): Promise<string[]> {
+  private async drivesOf(read: Reads, documentId: string): Promise<string[]> {
     const edges = await read.getIncomingRelationshipEdges(documentId, "child");
     return edges.results.map((edge) => edge.sourceId);
   }
@@ -443,7 +471,7 @@ export class CalendarApiSubgraph extends Subgraph {
   }
 
   private async findCalendar(
-    read: ReadClient,
+    read: Reads,
     driveId: string,
   ): Promise<CalendarDocument | null> {
     const cachedId = this.calendarByDrive.get(driveId);
@@ -751,9 +779,40 @@ export class CalendarApiSubgraph extends Subgraph {
     };
   }
 
+  /** A room as the app gets it. Only members learn of the guests. */
+  private async roomFor(
+    request: Context,
+    actor: string,
+    roomId: string,
+    room: RoomState,
+    identities: readonly string[] | null = null,
+  ) {
+    const dto = roomDto(
+      roomId,
+      room,
+      identities
+        ? room.members.filter(({ id }) =>
+            identities.some((identity) => isPerson(identity, roomId, id)),
+          )
+        : room.members,
+    );
+    const guests = await this.team.guestsIn(roomId, identities);
+    if (guests.length === 0) return { ...dto, guests: [] };
+    const { read } = request.clients;
+    const [driveId] = await this.drivesOf(read, roomId);
+    const calendar = driveId ? await this.findCalendar(read, driveId) : null;
+    const members = calendar?.state.global.members ?? [];
+    if (!findById(members, actor)) return { ...dto, guests: [] };
+    const names = [...members, ...room.members].map(({ name }) => name);
+    return {
+      ...dto,
+      guests: guests.map((guest) => this.team.guestDto(guest, names)),
+    };
+  }
+
   private async writeRoom(
     request: Context,
-    loaded: Pick<LoadedRoom, "roomId" | "driveId">,
+    loaded: Pick<LoadedRoom, "roomId" | "driveId" | "actor">,
     actions: Actions,
   ) {
     await this.execute(request, loaded.roomId, actions);
@@ -766,7 +825,12 @@ export class CalendarApiSubgraph extends Subgraph {
     const updated = await request.clients.read.get(loaded.roomId);
     if (!MeetingRoom.utils.isDocumentOfType(updated))
       throw badInput("That is not a meeting.");
-    return roomDto(loaded.roomId, updated.state.global);
+    return this.roomFor(
+      request,
+      loaded.actor,
+      loaded.roomId,
+      updated.state.global,
+    );
   }
 
   private assertHost(loaded: LoadedRoom): void {
@@ -1401,7 +1465,12 @@ export class CalendarApiSubgraph extends Subgraph {
           const created = await request.clients.read.get(roomId);
           if (!MeetingRoom.utils.isDocumentOfType(created))
             throw badInput("That is not a meeting.");
-          return roomDto(roomId, created.state.global);
+          return subgraph.roomFor(
+            request,
+            loaded.actor,
+            roomId,
+            created.state.global,
+          );
         },
       }),
       schema.query("calendarRoom", {
@@ -1410,21 +1479,14 @@ export class CalendarApiSubgraph extends Subgraph {
         args: room,
         type: roomType,
         resolve: async ({ args, request, subgraph }) => {
-          const { roomId, room: state } = await subgraph.readRoom(
+          const { roomId, room, caller } = await subgraph.readRoom(
             request,
             args,
           );
           const identities = await identitiesInCall(roomId);
-          if (!identities) return roomDto(roomId, state);
           // After a restart, this is how a running call is found again.
-          if (identities.length > 0) subgraph.calls.watch(roomId);
-          return roomDto(
-            roomId,
-            state,
-            state.members.filter(({ id }) =>
-              identities.some((identity) => isPerson(identity, roomId, id)),
-            ),
-          );
+          if (identities && identities.length > 0) subgraph.calls.watch(roomId);
+          return subgraph.roomFor(request, caller, roomId, room, identities);
         },
       }),
       schema.mutation("calendarJoinRoom", {
@@ -1443,7 +1505,12 @@ export class CalendarApiSubgraph extends Subgraph {
             (item) => item.id === loaded.actor,
           );
           if (inside && !loaded.room.endedAt)
-            return roomDto(loaded.roomId, loaded.room);
+            return subgraph.roomFor(
+              request,
+              loaded.actor,
+              loaded.roomId,
+              loaded.room,
+            );
           const at = nowIso();
           const unlock = loaded.room.locked && loaded.isHost;
           return subgraph.writeRoom(request, loaded, [
@@ -1488,31 +1555,37 @@ export class CalendarApiSubgraph extends Subgraph {
             args,
           );
           const inside = findById(room.members, caller);
-          if (!inside) return roomDto(roomId, room);
+          if (!inside) return subgraph.roomFor(request, caller, roomId, room);
           const [driveId = ""] = await subgraph.drivesOf(
             request.clients.read,
             roomId,
           );
-          return subgraph.writeRoom(request, { roomId, driveId }, [
+          const actor = inside.id;
+          return subgraph.writeRoom(request, { roomId, driveId, actor }, [
             MeetingRoom.actions.leaveRoom({ id: inside.id }),
           ]);
         },
       }),
       schema.mutation("calendarRemoveFromRoom", {
         description:
-          "Takes somebody out of the call, named by their id or call id. For hosts.",
+          "Takes somebody out of the call, named by their id or call id, or a guest by theirs. For hosts.",
         args: { ...room, participantId: ph.String({ required: true }) },
         type: roomType,
         resolve: async ({ args, request, subgraph }) => {
           const loaded = await subgraph.loadRoom(request, args);
           subgraph.assertHost(loaded);
+          const { roomId, room, actor } = loaded;
+          if (isGuestId(args.participantId)) {
+            await subgraph.team.remove(loaded, args.participantId);
+            return subgraph.roomFor(request, actor, roomId, room);
+          }
           const person = subgraph.personIn(loaded, args.participantId);
           if (!person) {
             // The room has forgotten them, and LiveKit may still have them.
             await (isCallId(args.participantId)
               ? removeFromCall(loaded.roomId, args.participantId)
               : removePersonFromCall(loaded.roomId, args.participantId));
-            return roomDto(loaded.roomId, loaded.room);
+            return subgraph.roomFor(request, actor, roomId, room);
           }
           try {
             return await subgraph.writeRoom(request, loaded, [
@@ -1533,19 +1606,22 @@ export class CalendarApiSubgraph extends Subgraph {
           const updated = await subgraph.writeRoom(request, loaded, [
             MeetingRoom.actions.endRoom({ endedAt: nowIso() }),
           ]);
+          await subgraph.team.end(loaded.roomId).catch((error: unknown) => {
+            console.warn("[calendar-api] couldn't send guests away", error);
+          });
           await endCall(loaded.roomId);
-          return updated;
+          return { ...updated, guests: [] };
         },
       }),
       schema.mutation("calendarUpdateRoomSettings", {
         description:
-          "Locks the room or opens it to people outside the calendar. For hosts.",
+          "Locks the room, or opens it to people outside the calendar and to guests with a link. For hosts.",
         args: { ...room, locked: ph.Boolean(), allowGuests: ph.Boolean() },
         type: roomType,
         resolve: async ({ args, request, subgraph }) => {
           const loaded = await subgraph.loadRoom(request, args);
           subgraph.assertHost(loaded);
-          return subgraph.writeRoom(request, loaded, [
+          const updated = await subgraph.writeRoom(request, loaded, [
             MeetingRoom.actions.updateRoom({
               ...(args.locked == null ? {} : { locked: args.locked }),
               ...(args.allowGuests == null
@@ -1553,6 +1629,9 @@ export class CalendarApiSubgraph extends Subgraph {
                 : { allowGuests: args.allowGuests }),
             }),
           ]);
+          if (args.allowGuests !== false) return updated;
+          await subgraph.team.shut(loaded);
+          return { ...updated, guests: [] };
         },
       }),
       schema.query("calendarGuestLink", {
@@ -1577,13 +1656,45 @@ export class CalendarApiSubgraph extends Subgraph {
       }),
       schema.mutation("calendarStopGuestLink", {
         description:
-          "Ends the meeting's guest link. For members who may create events.",
+          "Ends the meeting's guest link, and puts out who came by it. For members who may create events.",
         args: room,
         type: ph.Boolean({ required: true }),
         resolve: async ({ args, request, subgraph }) => {
           const loaded = await subgraph.loadRoom(request, args);
           await subgraph.team.stopLink(subgraph.meetingOf(loaded));
           return true;
+        },
+      }),
+      schema.mutation("calendarAnswerGuest", {
+        description:
+          "Lets a waiting guest in, or refuses them until the call ends. For members who are in the call.",
+        args: {
+          ...room,
+          guestId: ph.String({ required: true }),
+          letIn: ph.Boolean({ required: true }),
+        },
+        type: roomType,
+        resolve: async ({ args, request, subgraph }) => {
+          const loaded = await subgraph.loadRoom(request, args);
+          const { roomId, room, member } = loaded;
+          if (!member)
+            throw notAMember("Only members of the calendar let guests in.");
+          const { id } = subgraph.participantOf(loaded);
+          const identities = await identitiesInCall(roomId);
+          if (!identities?.some((one) => isPerson(one, roomId, id)))
+            throw notInRoom();
+          if (args.letIn && identities.some(isWallet))
+            throw badInput(
+              "Somebody here joined before the last update. Ask them to reload the page, then let the guest in.",
+            );
+          await subgraph.team.answer(
+            loaded,
+            args.guestId,
+            args.letIn,
+            id,
+            identities,
+          );
+          return subgraph.roomFor(request, id, roomId, room, identities);
         },
       }),
       schema.mutation("calendarSendRoomChat", {
@@ -1666,7 +1777,8 @@ export class CalendarApiSubgraph extends Subgraph {
               apiKey,
               apiSecret,
               identity: callId(roomId, participant.id),
-              name: participant.name,
+              // LiveKit tells it to guests, too.
+              name: memberName(participant.name),
               room: roomId,
               canPublish: canTalk,
               expiresInSeconds: PASS_SECONDS,
@@ -1702,9 +1814,7 @@ export class CalendarApiSubgraph extends Subgraph {
   private participantOf(loaded: LoadedRoom): RoomState["members"][number] {
     const participant = findById(loaded.room.members, loaded.actor);
     if (!participant || loaded.room.endedAt) {
-      throw new GraphQLError("Join the meeting first.", {
-        extensions: { code: "NOT_IN_ROOM" },
-      });
+      throw notInRoom();
     }
     return participant;
   }

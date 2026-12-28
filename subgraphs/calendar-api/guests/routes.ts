@@ -4,6 +4,7 @@
  */
 import type { ScopedRouteHandle, Subgraph } from "@powerhousedao/reactor-api";
 import { type Door, type Reply, tryAgain } from "./door.js";
+import { addressOf } from "./pace.js";
 
 export const GUEST_PAGE = "call";
 const MOST_BYTES = 4096;
@@ -39,8 +40,15 @@ export function openDoor(
   door: Door,
   goneTakes = GONE_TAKES,
 ): ScopedRouteHandle[] {
-  const answers: Record<string, (input: Input) => Promise<Reply>> = {
+  const answers: Record<
+    string,
+    (input: Input, request: Request) => Promise<Reply>
+  > = {
     look: (input) => door.look(input),
+    knock: (input, request) => door.knock(input, addressOf(request.headers)),
+    state: (input) => door.state(input),
+    pass: (input) => door.pass(input),
+    leave: (input) => door.leave(input),
   };
   return Object.entries(answers).map(([name, answer]) =>
     http.post(
@@ -51,7 +59,7 @@ export function openDoor(
           ? new Promise((done) => setTimeout(done, goneTakes))
           : null;
         const reply = await inputOf(request)
-          .then((input) => answer(input))
+          .then((input) => answer(input, request))
           .catch((error: unknown) => {
             // Its message only: what was asked for is a secret.
             const why = error instanceof Error ? error.message : "unknown";

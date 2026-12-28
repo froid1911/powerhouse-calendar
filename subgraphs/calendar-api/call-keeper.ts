@@ -5,7 +5,7 @@
  *
  * It watches the rooms that somebody got a pass for or that were seen with
  * people in them. It asks nothing while there are none, and forgets a room
- * that stays empty.
+ * that stays empty, once there is nothing left to settle for its guests.
  */
 import { identitiesInCall, removeFromCall } from "./livekit.js";
 
@@ -14,6 +14,13 @@ const CHECK_EVERY_MS = 20_000;
 /** Somebody who was just taken off the calendar of a drive. */
 export type Gone = { driveId: string; id: string };
 
+export type Verdict = {
+  /** Those of a room's identities who may not be there. */
+  out: readonly string[];
+  /** Whether to look again although nobody is there. */
+  goOn: boolean;
+};
+
 export class CallKeeper {
   /** Until when a room is watched while nobody is in it. */
   private readonly rooms = new Map<string, number>();
@@ -21,12 +28,11 @@ export class CallKeeper {
   private stopped = false;
 
   constructor(
-    /** Those of a room's identities who may not be there. */
-    private readonly unwanted: (
+    private readonly judge: (
       roomId: string,
       identities: readonly string[],
       gone: Gone | undefined,
-    ) => Promise<readonly string[]>,
+    ) => Promise<Verdict>,
     /** How long somebody with a pass may take to come in. */
     private readonly graceMs: number,
   ) {}
@@ -67,11 +73,13 @@ export class CallKeeper {
   private async checkRoom(roomId: string, gone?: Gone): Promise<void> {
     const identities = await identitiesInCall(roomId);
     if (!identities) return;
-    if (identities.length === 0) {
-      if ((this.rooms.get(roomId) ?? 0) < Date.now()) this.rooms.delete(roomId);
-      return;
-    }
-    const out = await this.unwanted(roomId, identities, gone);
+    const { out, goOn } = await this.judge(roomId, identities, gone);
     await Promise.all(out.map((identity) => removeFromCall(roomId, identity)));
+    if (
+      identities.length === 0 &&
+      !goOn &&
+      (this.rooms.get(roomId) ?? 0) < Date.now()
+    )
+      this.rooms.delete(roomId);
   }
 }

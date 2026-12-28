@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { isWallet, sameId } from "../../lib/address.js";
 
-type Grant = Record<string, string | boolean>;
+type Grant = Record<string, string | boolean | readonly string[]>;
 
 /** A LiveKit access token: a JWT signed with HS256. */
 function signToken(args: {
@@ -53,6 +53,38 @@ export function signLiveKitToken(args: {
       canPublish: args.canPublish,
       canSubscribe: true,
       canPublishData: args.canPublishData ?? true,
+    },
+  });
+}
+
+/** A guest's pass: one room, and only what a guest does there. */
+export function signGuestPass(args: {
+  apiKey: string;
+  apiSecret: string;
+  identity: string;
+  name: string;
+  room: string;
+  expiresInSeconds: number;
+}): string {
+  const { room, ...who } = args;
+  return signToken({
+    ...who,
+    video: {
+      room,
+      roomJoin: true,
+      canSubscribe: true,
+      canPublish: true,
+      canPublishSources: [
+        "microphone",
+        "camera",
+        "screen_share",
+        "screen_share_audio",
+      ],
+      canPublishData: true,
+      // They could take another name, such as a member's.
+      canUpdateOwnMetadata: false,
+      hidden: false,
+      roomAdmin: false,
     },
   });
 }

@@ -5,20 +5,44 @@
 import { ForbiddenError } from "@powerhousedao/reactor-api";
 import { GraphQLError } from "graphql";
 import type { Member } from "../access.js";
-import { liveKitConfig } from "../livekit.js";
-import type { GuestsDeps } from "./door.js";
+import type { Verdict } from "../call-keeper.js";
+import { identitiesInCall, liveKitConfig, removeFromCall } from "../livekit.js";
+import { tellRoom, type Door, type GuestsDeps } from "./door.js";
 import {
   eventOfRoom,
   linkState,
   mayInvite,
   readOnce,
+  type Reads,
   type CalendarEvent,
 } from "./link-state.js";
-import { sealLink } from "./secrets.js";
-import { addLink, cleanUp, iso, linkOfRoom, stopLink } from "./store.js";
-import type { GuestLink } from "./tables.js";
+import { isLike } from "./names.js";
+import { isInside, isTeam, isWaiting } from "./present.js";
+import { isGuestId, sealLink } from "./secrets.js";
+import {
+  addLink,
+  cleanUp,
+  endVisits,
+  iso,
+  linkById,
+  linkOfRoom,
+  move,
+  seen,
+  stopLink,
+  unfinishedRooms,
+  visitsIn,
+} from "./store.js";
+import type { GuestLink, GuestVisit, VisitState } from "./tables.js";
 
+const MOST_GUESTS = 10;
+/** Without anybody from the team for so long, the call is over for guests. */
+const ALONE_FOR = 120_000;
 const CLEAN_EVERY = 3_600_000;
+const NOTE_EVERY = 600_000;
+/** A page in the background may ask only once a minute. */
+const STILL_THERE = 90_000;
+const IN_THIS_CALL: readonly VisitState[] = ["IN", "REFUSED", "REMOVED"];
+
 export type Meeting = {
   roomId: string;
   driveId: string;
@@ -38,11 +62,18 @@ const badInput = (message: string) =>
   new GraphQLError(message, { extensions: { code: "BAD_USER_INPUT" } });
 
 export class Team {
+  /** Since when a room with guests is without anybody from the team. */
+  private readonly alone = new Map<string, number>();
+  /** Who was there when the pages were last told. */
+  private readonly told = new Map<string, string>();
   private cleaning: ReturnType<typeof setInterval> | undefined;
 
-  constructor(private readonly deps: GuestsDeps) {}
+  constructor(
+    private readonly deps: GuestsDeps,
+    private readonly door: Door,
+  ) {}
 
-  /** Cleans up now and every hour. */
+  /** Takes up what an earlier server left, and cleans up from now on. */
   async start(): Promise<void> {
     const clean = () =>
       this.deps
@@ -54,6 +85,9 @@ export class Team {
     this.cleaning = setInterval(() => void clean(), CLEAN_EVERY);
     this.cleaning.unref();
     await clean();
+    const db = await this.deps.db();
+    for (const roomId of await unfinishedRooms(db, Date.now()))
+      this.deps.watch(roomId);
   }
 
   stop(): void {
@@ -117,6 +151,7 @@ export class Team {
       if (before.state !== "GONE" && !before.isPast)
         return this.linkDto(old, meeting);
       await stopLink(db, old.id, member.id, now);
+      this.door.forget(old.id);
     }
     const link = await addLink(db, wanted);
     if (!link)
@@ -130,6 +165,207 @@ export class Team {
     const link = await linkOfRoom(db, meeting.roomId);
     if (!link) return;
     await stopLink(db, link.id, member.id, Date.now());
+    await this.shut(meeting);
+  }
+
+  /** Those who wait and those in the call. Never throws: a meeting works without. */
+  async guestsIn(
+    roomId: string,
+    identities: readonly string[] | null,
+  ): Promise<GuestVisit[]> {
+    if (!liveKitConfig().enabled) return [];
+    try {
+      const now = Date.now();
+      const visits = await visitsIn(await this.deps.db(), roomId, now);
+      return this.shown(visits, identities, now);
+    } catch (error) {
+      console.warn("[calendar-api] couldn't read a meeting's guests", error);
+      return [];
+    }
+  }
+
+  /** `names` are those of the team, whom a stranger could pretend to be. */
+  guestDto(visit: GuestVisit, names: readonly string[]) {
+    return {
+      id: visit.id,
+      name: visit.name,
+      state: visit.state,
+      sameName: names.some((name) => isLike(visit.name, name)),
+    };
+  }
+
+  async answer(
+    meeting: Pick<Meeting, "roomId" | "driveId">,
+    guestId: string,
+    letIn: boolean,
+    by: string,
+    identities: readonly string[],
+  ): Promise<void> {
+    const { roomId } = meeting;
+    const db = await this.deps.db();
+    const now = Date.now();
+    const visits = await visitsIn(db, roomId, now);
+    const visit = visits.find(({ id }) => id === guestId);
+    // Two people may press the same button.
+    if (visit?.state === (letIn ? "IN" : "REFUSED")) return;
+    if (visit?.state === "IN")
+      throw badInput(`${visit.name} is in already. You can remove them.`);
+    if (
+      visit?.state !== "WAITING" ||
+      now - Date.parse(visit.seen_at) > STILL_THERE
+    )
+      throw badInput("They aren't waiting any more.");
+    if (letIn) {
+      const link = await linkById(db, visit.link_id);
+      const { state } = await linkState(link, this.deps.checks, now);
+      if (state === "LOCKED")
+        throw badInput("The meeting is locked. Unlock it to let somebody in.");
+      if (state !== "OPEN")
+        throw badInput("The guest link doesn't work any more.");
+      const inside = visits.filter((one) => isInside(one, identities, now));
+      if (inside.length >= MOST_GUESTS)
+        throw badInput(`There are ${MOST_GUESTS} guests in this call already.`);
+    }
+    await move(
+      db,
+      visit.id,
+      ["WAITING"],
+      letIn
+        ? {
+            state: "IN",
+            let_in_by: by,
+            let_in_at: iso(now),
+            seen_at: iso(now),
+          }
+        : { state: "REFUSED", seen_at: iso(now) },
+    );
+    this.deps.watch(roomId);
+    tellRoom({ drive_id: meeting.driveId, room_id: roomId });
+  }
+
+  /** The row first: with an old pass they would be back in a moment. */
+  async remove(
+    meeting: Pick<Meeting, "roomId" | "driveId">,
+    guestId: string,
+  ): Promise<void> {
+    const { roomId } = meeting;
+    const db = await this.deps.db();
+    const now = Date.now();
+    const visits = await visitsIn(db, roomId, now);
+    if (visits.some(({ id }) => id === guestId))
+      await move(db, guestId, ["WAITING", "IN"], {
+        state: "REMOVED",
+        hand: false,
+        seen_at: iso(now),
+      });
+    await removeFromCall(roomId, guestId);
+    this.deps.watch(roomId);
+    tellRoom({ drive_id: meeting.driveId, room_id: roomId });
+  }
+
+  /** A host ended the call: all guests have to ask again. */
+  async end(roomId: string): Promise<void> {
+    if (!liveKitConfig().enabled) return;
+    const db = await this.deps.db();
+    await endVisits(db, roomId, ["WAITING", ...IN_THIS_CALL]);
+    this.alone.delete(roomId);
+    const link = await linkOfRoom(db, roomId);
+    if (link) this.door.forget(link.id);
+  }
+
+  /** The link is dead or guests aren't wanted: everybody who came by it goes. */
+  async shut(meeting: Pick<Meeting, "roomId" | "driveId">): Promise<void> {
+    const { roomId } = meeting;
+    if (!liveKitConfig().enabled) return;
+    const db = await this.deps.db();
+    const visits = await visitsIn(db, roomId, Date.now());
+    if (visits.length === 0) return;
+    // A "no" stays one: a new link doesn't end the call.
+    await endVisits(db, roomId, ["WAITING", "IN"]);
+    for (const { link_id } of visits) this.door.forget(link_id);
+    const identities =
+      (await identitiesInCall(roomId)) ?? visits.map(({ id }) => id);
+    await Promise.all(
+      identities
+        .filter(isGuestId)
+        .map((identity) => removeFromCall(roomId, identity)),
+    );
+    tellRoom({ drive_id: meeting.driveId, room_id: roomId });
+  }
+
+  /** The guests' part of the check every 20 seconds. */
+  async check(
+    driveId: string,
+    roomId: string,
+    identities: readonly string[],
+    read: Reads,
+  ): Promise<Verdict> {
+    const now = Date.now();
+    const db = await this.deps.db();
+    const guests = identities.filter(isGuestId);
+    const visits = await visitsIn(db, roomId, now);
+    const settle = visits.filter(({ state }) => state !== "WAITING");
+    if (guests.length === 0 && settle.length === 0) {
+      this.alone.delete(roomId);
+      this.tellIfNew(driveId, roomId, this.shown(visits, identities, now));
+      return { out: [], goOn: false };
+    }
+
+    if (identities.some(isTeam)) this.alone.delete(roomId);
+    else if (now - (this.alone.get(roomId) ?? now) >= ALONE_FOR) {
+      await endVisits(db, roomId, IN_THIS_CALL);
+      this.alone.delete(roomId);
+      this.tellIfNew(driveId, roomId, []);
+      return { out: guests, goOn: false };
+    } else if (!this.alone.has(roomId)) this.alone.set(roomId, now);
+
+    const inside = visits.filter(({ state }) => state === "IN");
+    const dead = new Set<string>();
+    for (const linkId of new Set(inside.map(({ link_id }) => link_id))) {
+      const link = await linkById(db, linkId);
+      const checks = { ...this.deps.checks, read };
+      const meeting = await linkState(link, checks, now);
+      if (meeting.state === "GONE" || meeting.room.endedAt) dead.add(linkId);
+    }
+    const stay = inside.filter(({ link_id }) => !dead.has(link_id));
+    for (const { id, link_id, seen_at } of inside) {
+      if (dead.has(link_id)) await move(db, id, ["IN"], { state: "LEFT" });
+      else if (guests.includes(id) && now - Date.parse(seen_at) >= NOTE_EVERY)
+        await seen(db, id, now);
+    }
+    const left = visits.filter(
+      (one) => one.state !== "IN" || stay.includes(one),
+    );
+    this.tellIfNew(driveId, roomId, this.shown(left, identities, now));
+    return {
+      out: guests.filter((one) => !stay.some(({ id }) => id === one)),
+      goOn: settle.some(
+        ({ state, link_id }) => state !== "IN" || !dead.has(link_id),
+      ),
+    };
+  }
+
+  /** Another server may have heard the knock, and nobody hears it end. */
+  private tellIfNew(
+    driveId: string,
+    roomId: string,
+    shown: readonly GuestVisit[],
+  ): void {
+    const now = shown.map(({ id, state }) => `${id} ${state}`).join();
+    const before = this.told.get(roomId) ?? "";
+    if (now) this.told.set(roomId, now);
+    else this.told.delete(roomId);
+    if (now !== before) tellRoom({ drive_id: driveId, room_id: roomId });
+  }
+
+  private shown(
+    visits: readonly GuestVisit[],
+    identities: readonly string[] | null,
+    now: number,
+  ): GuestVisit[] {
+    return visits.filter(
+      (visit) => isWaiting(visit, now) || isInside(visit, identities, now),
+    );
   }
 
   private assertMayInvite({ member }: Meeting): Member {

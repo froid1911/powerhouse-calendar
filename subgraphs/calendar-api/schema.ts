@@ -97,6 +97,18 @@ export const CalendarCallId = ph.object("CalendarCallIdDto", {
   },
 });
 
+export const CalendarGuest = ph.object("CalendarGuestDto", {
+  fields: {
+    /** Also what LiveKit calls them. Starts with "g_". */
+    id: ph.String({ required: true }),
+    name: ph.String({ required: true }),
+    /** WAITING or IN. */
+    state: ph.String({ required: true }),
+    /** Whether the name is like that of somebody from the team. */
+    sameName: ph.Boolean({ required: true }),
+  },
+});
+
 export const CalendarGuestLink = ph.object("CalendarGuestLinkDto", {
   fields: {
     /** Goes after the address of this Switchboard. */
@@ -128,6 +140,10 @@ export const CalendarRoom = ph.object("CalendarRoomDto", {
     /** By id and by call id: a page of 1.0.9 knows people only as LiveKit does. */
     raisedHands: ph.list(ph.String({ required: true }), { required: true }),
     callIds: ph.list(ph.ref(CalendarCallId, { required: true }), {
+      required: true,
+    }),
+    /** People without an account. Empty for whoever isn't a member. */
+    guests: ph.list(ph.ref(CalendarGuest, { required: true }), {
       required: true,
     }),
   },

@@ -33,6 +33,7 @@ export type RoomAnswer = {
   chat: Array<{ authorId: string; text: string }>;
   raisedHands: string[];
   callIds: Array<{ callId: string; id: string }>;
+  guests: Array<{ id: string; name: string; state: string; sameName: boolean }>;
 };
 
 /** What an address answers, with the status beside it. */
@@ -382,11 +383,31 @@ export function setUpWorld(members: Level = "WRITE") {
     );
     return path.split("#")[1];
   };
+  /** Up to being connected, let in by `by`, who is in the call. */
+  const letIn = async (
+    liveKit: ReturnType<typeof standInLiveKit>,
+    by: string,
+    link: string,
+    name = "Anna",
+    roomId = "room-1",
+  ) => {
+    const { key = "" } = await ask("knock", { link, name });
+    const { guests } = await call("calendarRoom", by, { roomId });
+    const guest = guests.findLast((one) => one.state === "WAITING")!;
+    await call("calendarAnswerGuest", by, {
+      ...{ roomId, guestId: guest.id, letIn: true },
+    });
+    const { token = "" } = await ask("pass", { key });
+    const { sub } = passOf(token);
+    liveKit.enter(roomId, sub);
+    return { key, id: sub };
+  };
   return {
     call,
     comeIn,
     ask,
     makeLink,
+    letIn,
     settled,
     seconds,
     tables,

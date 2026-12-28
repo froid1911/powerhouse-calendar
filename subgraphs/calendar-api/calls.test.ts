@@ -9,6 +9,7 @@ import {
   passOf,
   setUpWorld,
   standInLiveKit,
+  useFakeClock,
   WIL,
 } from "./world.fixture.js";
 
@@ -20,7 +21,7 @@ describe.each(["READ", "WRITE"] as const)("with %s for members", (level) => {
   let world: ReturnType<typeof setUpWorld>;
 
   beforeEach(() => {
-    vi.useFakeTimers();
+    useFakeClock();
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     liveKit = standInLiveKit();
     world = setUpWorld(level);
@@ -32,7 +33,7 @@ describe.each(["READ", "WRITE"] as const)("with %s for members", (level) => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
-  const seconds = (count: number) => vi.advanceTimersByTimeAsync(count * 1000);
+  const seconds = (count: number) => world.seconds(count);
 
   describe("ids in a call", () => {
     it("tell nobody's wallet address, and are others in each meeting", async () => {
