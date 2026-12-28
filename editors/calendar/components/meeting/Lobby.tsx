@@ -60,6 +60,7 @@ export function Lobby({
   needsName,
   live,
   joining,
+  waiting,
   error,
   onJoin,
 }: {
@@ -70,6 +71,8 @@ export function Lobby({
   needsName: boolean;
   live: boolean;
   joining: boolean;
+  /** The video server didn't answer yet, and is asked again. */
+  waiting: boolean;
   error: string | null;
   onJoin: (choice: JoinChoice) => void;
 }) {
@@ -218,6 +221,11 @@ export function Lobby({
           </Field>
         )}
         {error && <Notice>{error}</Notice>}
+        {waiting && (
+          <p role="status" className="text-sm text-(--cal-dim)">
+            The video server doesn't answer yet. Trying again…
+          </p>
+        )}
         {live ? (
           <Button
             type="submit"

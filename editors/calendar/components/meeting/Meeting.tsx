@@ -6,6 +6,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { CalendarApi, CalendarRoom } from "../../lib/api.js";
+import { CallCancelled } from "../../lib/connect.js";
 import {
   connectCall,
   dismissCallError,
@@ -183,6 +184,15 @@ export function Meeting({
     [api, notify, setRoom],
   );
 
+  // Whoever goes away while it still tries doesn't want to end up in the call.
+  useEffect(
+    () => () => {
+      const { status, roomId: of } = getCall();
+      if (of === roomId && status === "connecting") void leaveCall();
+    },
+    [roomId],
+  );
+
   async function join(choice: JoinChoice) {
     if (!api) return;
     setJoining(true);
@@ -202,9 +212,8 @@ export function Meeting({
         choice.name || identity.name || "Guest",
       );
       setRoom(joined);
-      const pass = await api.voicePass(roomId);
       await connectCall({
-        ...pass,
+        pass: () => api.voicePass(roomId),
         ...choice,
         roomId,
         title: joined.title,
@@ -214,7 +223,7 @@ export function Meeting({
       });
       setLeft(false);
     } catch (cause) {
-      setJoinError(messageOf(cause));
+      if (!(cause instanceof CallCancelled)) setJoinError(messageOf(cause));
       await api.leaveRoom(roomId).catch(() => undefined);
     }
     setJoining(false);
@@ -308,6 +317,7 @@ export function Meeting({
         needsName={!me}
         live={features.live}
         joining={joining}
+        waiting={inCall && call.waiting}
         error={joinError}
         onJoin={(choice) => void join(choice)}
       />

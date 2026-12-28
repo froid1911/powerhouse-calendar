@@ -4,6 +4,7 @@
  */
 import type * as LiveKit from "livekit-client";
 import type { Participant, Room, VideoTrack } from "livekit-client";
+import { CallCancelled, keepTrying } from "./connect.js";
 
 export type Person = {
   id: string;
@@ -23,6 +24,8 @@ export type CallEnd = "ended" | "removed" | "elsewhere" | "lost";
 
 export type CallState = {
   status: "idle" | "connecting" | "connected" | "reconnecting";
+  /** The video server didn't answer yet, and is asked again. */
+  waiting: boolean;
   roomId: string | null;
   title: string;
   people: Person[];
@@ -42,6 +45,7 @@ const REACTION_MS = 4000;
 
 const IDLE: CallState = {
   status: "idle",
+  waiting: false,
   roomId: null,
   title: "",
   people: [],
@@ -56,6 +60,8 @@ const IDLE: CallState = {
 
 let state: CallState = IDLE;
 let room: Room | null = null;
+/** Counts up with every call that starts or is left. */
+let calls = 0;
 const listeners = new Set<() => void>();
 const sounds = new Map<string, HTMLMediaElement[]>();
 
@@ -150,9 +156,10 @@ function silence(): void {
   sounds.clear();
 }
 
+export type Pass = { url: string; token: string };
 export type JoinOptions = {
-  url: string;
-  token: string;
+  /** Each try gets a pass of its own. */
+  pass: () => Promise<Pass>;
   roomId: string;
   title: string;
   micOn: boolean;
@@ -170,18 +177,39 @@ function onPageHide(event: PageTransitionEvent): void {
 
 export async function connectCall(options: JoinOptions): Promise<void> {
   await leaveCall();
+  const mine = calls;
+  const cancelled = () => calls !== mine;
   set({
     ...IDLE,
     status: "connecting",
     roomId: options.roomId,
     title: options.title,
   });
-  const {
-    DisconnectReason,
-    Room: LiveKitRoom,
-    RoomEvent,
-    Track,
-  } = await loadLiveKit();
+  try {
+    const livekit = await loadLiveKit();
+    await keepTrying(
+      options.pass,
+      (pass) => openRoom(livekit, pass, options, cancelled),
+      { cancelled, waiting: () => set({ waiting: true }) },
+    );
+  } catch (error) {
+    if (!cancelled()) set(IDLE);
+    throw error;
+  }
+  set({ status: "connected", waiting: false });
+  refresh();
+  if (options.micOn) await setMicrophone(true);
+  if (options.cameraOn) await setCamera(true);
+}
+
+/** One try. A room that didn't open is gone without a trace. */
+async function openRoom(
+  livekit: typeof LiveKit,
+  pass: Pass,
+  options: JoinOptions,
+  cancelled: () => boolean,
+): Promise<void> {
+  const { DisconnectReason, Room: LiveKitRoom, RoomEvent, Track } = livekit;
   const joined = new LiveKitRoom({
     adaptiveStream: true,
     dynacast: true,
@@ -192,6 +220,7 @@ export async function connectCall(options: JoinOptions): Promise<void> {
       ? { deviceId: options.cameraId }
       : undefined,
   });
+  let opened = false;
   room = joined;
   pageClosed = options.onPageClose;
   window.addEventListener("pagehide", onPageHide);
@@ -240,7 +269,8 @@ export async function connectCall(options: JoinOptions): Promise<void> {
       }
     })
     .on(RoomEvent.Disconnected, (reason) => {
-      if (room !== joined) return;
+      // A try that fails isn't a call that ended.
+      if (room !== joined || !opened) return;
       room = null;
       silence();
       const end: CallEnd =
@@ -255,22 +285,19 @@ export async function connectCall(options: JoinOptions): Promise<void> {
       set({ ...IDLE, roomId: options.roomId, title: options.title, end });
     });
   try {
-    await joined.connect(options.url, options.token);
-  } catch {
+    await joined.connect(pass.url, pass.token);
+    if (cancelled()) throw new CallCancelled();
+    opened = true;
+  } catch (error) {
     if (room === joined) room = null;
-    set({ ...IDLE });
-    throw new Error(
-      "The video server can't be reached. Check your connection and try again.",
-    );
+    await joined.disconnect().catch(() => undefined);
+    throw error;
   }
-  set({ status: "connected" });
-  refresh();
-  if (options.micOn) await setMicrophone(true);
-  if (options.cameraOn) await setCamera(true);
 }
 
 export async function leaveCall(): Promise<void> {
   const current = room;
+  calls += 1;
   room = null;
   silence();
   set(IDLE);
