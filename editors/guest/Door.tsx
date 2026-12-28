@@ -323,7 +323,7 @@ export function Door({
             {view.at === "door" && (
               <p className="text-sm text-(--cal-dim)">
                 Somebody from the team lets you in. You need no account. Your
-                name is deleted after 7 days.
+                name and messages are deleted after 7 days.
               </p>
             )}
           </form>

@@ -1,5 +1,6 @@
-/** The call itself: the members' own, without what a guest can't do yet. */
+/** The call itself: the members' own, without what only they can do. */
 import { useEffect, useState } from "react";
+import { MOST_LETTERS } from "../../lib/call-guests.js";
 import {
   Centered,
   InCall,
@@ -79,6 +80,7 @@ export function GuestCall({
       pass: () => passFor(visit, after, () => isGone, setAlone),
       // The page itself says so, also while they wait.
       onPageClose: () => undefined,
+      onNews: visit.news,
     }).catch((error: unknown) => {
       const isOver =
         error instanceof CallCancelled || error instanceof VisitOver;
@@ -101,6 +103,11 @@ export function GuestCall({
     onDevices({ micOn, cameraOn });
   }, [status, micOn, cameraOn, keep, onDevices]);
 
+  // Nobody could tell them anything while they weren't connected.
+  useEffect(() => {
+    if (status === "connected") visit.news();
+  }, [status, visit]);
+
   if (status === "connected" || status === "reconnecting")
     return (
       <InCall
@@ -110,16 +117,22 @@ export function GuestCall({
           hostId: null,
           locked: room?.locked ?? false,
           allowGuests: true,
-          // The next step: the server has both already, see GuestRoom.
-          raisedHands: [],
-          chat: [],
+          raisedHands: room?.raisedHands ?? [],
+          chat: (room?.chat ?? []).map(({ callId, name, ...line }) => ({
+            ...line,
+            authorId: callId,
+            authorName: name,
+          })),
+          guests: [],
         }}
         myId={room?.you.callId ?? ""}
         isHost={false}
-        link={null}
-        notify={() => undefined}
+        does={{
+          sendChat: visit.say,
+          setHand: visit.raiseHand,
+          longest: MOST_LETTERS,
+        }}
         onLeave={() => visit.leave()}
-        onEnd={() => undefined}
       />
     );
 

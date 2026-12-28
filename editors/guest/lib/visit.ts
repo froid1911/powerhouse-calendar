@@ -7,6 +7,7 @@ import type { After } from "./clock.js";
 import {
   NoAnswer,
   type Card,
+  type Changed,
   type Closed,
   type GuestApi,
   type GuestRoom,
@@ -15,6 +16,7 @@ import {
   type Visited,
 } from "./guest-api.js";
 import type { Keep } from "./keep.js";
+import { UNDONE } from "./undone.js";
 
 export type View =
   | { at: "loading" }
@@ -54,7 +56,7 @@ const NO_CARD: Card = {
 export type VisitDeps = {
   api: Pick<
     GuestApi,
-    "look" | "knock" | "state" | "pass" | "leave" | "closing"
+    "look" | "knock" | "state" | "pass" | "leave" | "closing" | "chat" | "hand"
   >;
   link: string;
   keep: Keep;
@@ -77,6 +79,8 @@ export class Visit {
   /** What they do makes an answer worthless that was asked for before it. */
   private turn = 0;
   private isAsking = false;
+  /** Something changed while a question was on its way. */
+  private isStale = false;
   /** The page is being left. LiveKit hangs up then, which is no lost call. */
   private isUnloading = false;
   private endMeanwhile: CallEnd | null = null;
@@ -107,8 +111,50 @@ export class Visit {
       if (turn === this.turn) this.set({ isOffline: true });
     }
     this.isAsking = false;
+    if (this.isStale) {
+      this.isStale = false;
+      return this.refresh();
+    }
     this.plan();
   };
+
+  /** The server says that something changed in the call. */
+  readonly news = (): void => {
+    if (this.state.view.at !== "call") return;
+    if (this.isAsking) this.isStale = true;
+    else void this.refresh();
+  };
+
+  /** Both say why it didn't work, or give null. */
+  readonly say = (text: string): Promise<string | null> =>
+    this.change("chat", (key) => this.deps.api.chat(key, text));
+  readonly raiseHand = (raised: boolean): Promise<string | null> =>
+    this.change("hand", (key) => this.deps.api.hand(key, raised));
+
+  private async change(
+    what: "chat" | "hand",
+    ask: (key: string) => Promise<Changed>,
+  ): Promise<string | null> {
+    if (!this.key) return UNDONE[what].NO_ANSWER;
+    // An answer to an earlier question doesn't know of this yet.
+    this.turn += 1;
+    const { turn } = this;
+    const answer = await ask(this.key).catch(() => null);
+    if (!answer) return UNDONE[what].NO_ANSWER;
+    if ("error" in answer)
+      return UNDONE[what][answer.error] ?? UNDONE[what].NO_ANSWER;
+    if (turn !== this.turn) {
+      this.news();
+      return null;
+    }
+    if (this.isAsking) {
+      // Its answer can be older than this one, or newer: ask once more.
+      this.turn += 1;
+      this.isStale = true;
+    }
+    this.take(answer, true);
+    return null;
+  }
 
   async ask(name: string): Promise<void> {
     if (this.state.asking) return;

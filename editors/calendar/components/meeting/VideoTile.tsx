@@ -2,7 +2,7 @@ import { useVoiceOptions } from "../../lib/call/voice-options.js";
 import { useEffect, useRef, type CSSProperties } from "react";
 import type { Person, VideoTrack } from "../../lib/livekit.js";
 import { Icon } from "../icons.js";
-import { Avatar } from "../ui.js";
+import { Avatar, GuestMark } from "../ui.js";
 
 export function Video({
   track,
@@ -78,6 +78,9 @@ export function VideoTile({
           <Icon name="micOff" className="text-base" />
         )}
         <span className="truncate">{label}</span>
+        {person.isGuest && !person.isLocal && source === "camera" && (
+          <GuestMark className="bg-white/25 text-white" />
+        )}
         {person.weakConnection && (
           <Icon name="signal" className="text-base opacity-70" />
         )}

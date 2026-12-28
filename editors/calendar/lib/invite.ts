@@ -19,6 +19,16 @@ export function callLink(
     : null;
 }
 
+const HOUR = 3_600_000;
+
+/** No date is left to join, so there is nothing to invite to. */
+export function isPast(event: CalendarEvent, now = Date.now()): boolean {
+  const last = event.recurrence ? event.recurrenceUntil : event.endAt;
+  // Whole days are kept as UTC and mean the days of the event's own timezone.
+  const more = event.recurrence || event.allDay ? 24 * HOUR : 2 * HOUR;
+  return last !== null && now > Date.parse(last) + more;
+}
+
 /** People who were invited by email and aren't members, so they see nothing here. */
 export const outsideGuests = (event: CalendarEvent) =>
   event.attendees.filter((attendee) => attendee.id.startsWith("mailto:"));
@@ -38,6 +48,7 @@ function firstWhen(event: CalendarEvent): string {
 /**
  * A draft in the reader's own mail program. The calendar sends no email itself.
  * Several guests go in bcc, so that they don't see each other's addresses.
+ * `link` has to be one that opens without an account.
  */
 export function mailtoLink(event: CalendarEvent, link: string | null): string {
   const guests = outsideGuests(event).map((guest) =>
@@ -49,7 +60,12 @@ export function mailtoLink(event: CalendarEvent, link: string | null): string {
     event.title,
     firstWhen(event),
     event.location,
-    link ? `Join the video call: ${link}` : null,
+    link &&
+      `Join the video call: ${link}${
+        event.conference === "ROOM"
+          ? "\nYou need no account. Type your name and ask to join."
+          : ""
+      }`,
     event.description,
   ]
     .filter(Boolean)

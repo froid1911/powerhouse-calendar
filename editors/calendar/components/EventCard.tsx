@@ -3,10 +3,14 @@ import type { CalendarSnapshot, Response } from "../lib/api.js";
 import {
   callLink,
   downloadIcs,
+  isPast,
   mailtoLink,
   outsideGuests,
 } from "../lib/invite.js";
+import { messageOf } from "../lib/page.js";
+import { useGuestLink, type GuestLinkApi } from "../lib/use-guest-link.js";
 import { entryWhen, REPEAT_LABELS, type Entry } from "../lib/schedule.js";
+import { GuestLink } from "./GuestLink.js";
 import { Icon, type IconName } from "./icons.js";
 import { Avatar, Button, IconButton, useDismiss } from "./ui.js";
 
@@ -57,6 +61,7 @@ export function EventCard({
   me,
   canEdit,
   canAnswer,
+  guestApi,
   meetingLink,
   eventLink,
   onJoin,
@@ -64,6 +69,7 @@ export function EventCard({
   onRemove,
   onAnswer,
   onCopy,
+  notify,
   onClose,
 }: {
   entry: Entry;
@@ -72,6 +78,8 @@ export function EventCard({
   me: string;
   canEdit: boolean;
   canAnswer: boolean;
+  /** Null for whoever may not invite guests to calls. */
+  guestApi: GuestLinkApi | null;
   meetingLink: (roomId: string) => string;
   eventLink: (entry: Entry) => string;
   onJoin: () => void;
@@ -79,6 +87,7 @@ export function EventCard({
   onRemove: () => Promise<boolean>;
   onAnswer: (response: Response) => void;
   onCopy: (text: string) => void;
+  notify: (message: string, type?: "success" | "error" | "info") => void;
   onClose: () => void;
 }) {
   const ref = useDismiss<HTMLDivElement>(onClose);
@@ -89,6 +98,23 @@ export function EventCard({
   const { event } = entry;
   const link = callLink(event, meetingLink);
   const outside = outsideGuests(event);
+  const guestRoom =
+    guestApi && event.conference === "ROOM" && !isPast(event)
+      ? event.roomId
+      : null;
+  const guestLink = useGuestLink(guestApi, guestRoom, notify);
+
+  /** The team's link opens nothing for somebody without an account. */
+  async function linkForGuests(): Promise<string | null> {
+    if (event.conference !== "ROOM") return link;
+    if (!guestApi || !guestRoom) return null;
+    try {
+      return (await guestApi.makeGuestLink(guestRoom)).url;
+    } catch (cause) {
+      notify(`There is no link to the call in it. ${messageOf(cause)}`, "info");
+      return null;
+    }
+  }
   const mine = event.attendees.find((attendee) => attendee.id === me);
   const creator = snapshot.members.find(
     (member) => member.id === event.createdBy,
@@ -138,13 +164,21 @@ export function EventCard({
           <IconButton
             icon="mail"
             label="Email the guests"
-            onClick={() => window.open(mailtoLink(event, link), "_self")}
+            onClick={() =>
+              void linkForGuests().then((url) =>
+                window.open(mailtoLink(event, url), "_self"),
+              )
+            }
           />
         )}
         <IconButton
           icon="download"
           label="Download for another calendar"
-          onClick={() => downloadIcs(event, link)}
+          onClick={() => {
+            // With people from outside, the file is for them.
+            if (outside.length === 0) downloadIcs(event, link);
+            else void linkForGuests().then((url) => downloadIcs(event, url));
+          }}
         />
         {canEdit && (
           <IconButton
@@ -203,7 +237,11 @@ export function EventCard({
               {link && (
                 <IconButton
                   icon="copy"
-                  label="Copy the call's link"
+                  label={
+                    event.conference === "ROOM"
+                      ? "Copy team link"
+                      : "Copy the call's link"
+                  }
                   onClick={() => onCopy(link)}
                 />
               )}
@@ -212,6 +250,11 @@ export function EventCard({
               <p className="mt-1 truncate text-(--cal-dim)">
                 {new URL(event.conferenceUrl).host}
               </p>
+            )}
+            {guestLink && (
+              <div className="mt-3">
+                <GuestLink controls={guestLink} me={me} />
+              </div>
             )}
           </Line>
         )}

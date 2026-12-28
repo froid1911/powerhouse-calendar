@@ -2,8 +2,8 @@ import { usePHNavigation } from "@powerhousedao/reactor-browser";
 import { useEffect, useMemo, useState } from "react";
 import type { CalendarEvent, EventInput } from "../lib/api.js";
 import {
-  callLink,
   downloadIcs,
+  isPast,
   mailtoLink,
   outsideGuests,
 } from "../lib/invite.js";
@@ -21,8 +21,11 @@ import {
 } from "../lib/schedule.js";
 import { messageOf } from "../lib/page.js";
 import { useCalendar } from "../lib/use-calendar.js";
+import { knockText } from "../lib/guests.js";
 import { useDriveIcon } from "../lib/use-drive-icon.js";
 import { useReminders } from "../lib/use-reminders.js";
+import { useWaiting } from "../lib/use-waiting.js";
+import type { GuestLinkApi } from "../lib/use-guest-link.js";
 import { sameId } from "../../../lib/address.js";
 import { can } from "../../../lib/schedule.js";
 import { Agenda } from "./Agenda.js";
@@ -34,7 +37,7 @@ import { MonthGrid } from "./MonthGrid.js";
 import { SettingsDialog } from "./SettingsDialog.js";
 import { CallPill, Sidebar } from "./Sidebar.js";
 import { TimeGrid } from "./TimeGrid.js";
-import { Button, Dialog, IconButton, Select, Spinner } from "./ui.js";
+import { Button, Dialog, IconButton, Notice, Select, Spinner } from "./ui.js";
 
 const VIEW_KEY = "calendar:view";
 const VIEWS: Array<{ value: ScheduleView; label: string }> = [
@@ -104,6 +107,13 @@ export function CalendarApp() {
     [view, date],
   );
   const canCreate = me ? can(me.role, "createEvent", true) : false;
+  const guestApi = canCreate && features?.live ? api : null;
+  const knocks = knockText(
+    useWaiting(
+      api,
+      !meeting && call.status !== "idle" && call.roomId ? call.roomId : null,
+    ),
+  );
   useReminders(snapshot, identity.id, (text) => notify(text, "info"));
 
   // The address names the open meeting, so a reload or a copied address leads back to it.
@@ -347,6 +357,7 @@ export function CalendarApp() {
           {liveCall && (
             <CallPill
               title={liveCall.title}
+              knocks={knocks}
               onReturn={() => setMeeting(liveCall.roomId)}
             />
           )}
@@ -452,6 +463,7 @@ export function CalendarApp() {
           me={identity.id}
           canEdit={canEdit(open.entry)}
           canAnswer={Boolean(me)}
+          guestApi={guestApi}
           meetingLink={meetingLink}
           eventLink={eventLink}
           onJoin={() => join(openEvent)}
@@ -468,6 +480,7 @@ export function CalendarApp() {
             void run((from) => from.rsvp(openEvent.id, response))
           }
           onCopy={(text) => void copy(text)}
+          notify={notify}
           onClose={() => setOpen(null)}
         />
       )}
@@ -499,10 +512,7 @@ export function CalendarApp() {
       {invited && (
         <InviteDialog
           event={invited}
-          link={callLink(invited, meetingLink)}
-          onDownload={() =>
-            downloadIcs(invited, callLink(invited, meetingLink))
-          }
+          guestApi={guestApi}
           onCopy={(text) => void copy(text)}
           onClose={() => setInvited(null)}
         />
@@ -514,18 +524,42 @@ export function CalendarApp() {
 /** The calendar sends no email, so the reader passes the invitation on. */
 function InviteDialog({
   event,
-  link,
-  onDownload,
+  guestApi,
   onCopy,
   onClose,
 }: {
   event: CalendarEvent;
-  link: string | null;
-  onDownload: () => void;
+  guestApi: GuestLinkApi | null;
   onCopy: (text: string) => void;
   onClose: () => void;
 }) {
   const guests = outsideGuests(event).map((guest) => guest.name);
+  // Not the team's link: that one opens nothing without an account.
+  const guestRoom =
+    guestApi && event.conference === "ROOM" && !isPast(event)
+      ? event.roomId
+      : null;
+  const [made, setMade] = useState<{
+    link: string | null;
+    problem?: string;
+  } | null>(
+    guestRoom
+      ? null
+      : { link: event.conference === "LINK" ? event.conferenceUrl : null },
+  );
+  useEffect(() => {
+    if (!guestApi || !guestRoom) return;
+    let isCurrent = true;
+    guestApi.makeGuestLink(guestRoom).then(
+      ({ url }) => isCurrent && setMade({ link: url }),
+      (cause: unknown) =>
+        isCurrent && setMade({ link: null, problem: messageOf(cause) }),
+    );
+    return () => {
+      isCurrent = false;
+    };
+  }, [guestApi, guestRoom]);
+  const link = made?.link ?? null;
   return (
     <Dialog
       title="Send the invitation"
@@ -540,21 +574,40 @@ function InviteDialog({
         {event.title} is saved. {guests.join(", ")}{" "}
         {guests.length === 1 ? "isn't a member" : "aren't members"} of this
         calendar yet, so let them know yourself.
+        {guestRoom &&
+          !made?.problem &&
+          " The invitation has a guest link: they need no account, and somebody in the call lets them in."}
       </p>
+      {made?.problem && (
+        <div className="mt-4">
+          <Notice>
+            There is no link to the call in the invitation. {made.problem}
+          </Notice>
+        </div>
+      )}
       <div className="mt-5 flex flex-wrap gap-2">
         <Button
           variant="soft"
           icon="mail"
+          disabled={!made}
           onClick={() => window.open(mailtoLink(event, link), "_self")}
         >
           Write an email
         </Button>
-        <Button icon="download" onClick={onDownload}>
+        <Button
+          icon="download"
+          disabled={!made}
+          onClick={() => downloadIcs(event, link)}
+        >
           Download calendar file
         </Button>
-        {link && (
-          <Button icon="copy" onClick={() => onCopy(link)}>
-            Copy call link
+        {(guestRoom ? !made?.problem : link) && (
+          <Button
+            icon="copy"
+            disabled={!link}
+            onClick={() => link && onCopy(link)}
+          >
+            {guestRoom ? "Copy guest link" : "Copy call link"}
           </Button>
         )}
       </div>

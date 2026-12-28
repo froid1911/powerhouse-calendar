@@ -124,6 +124,17 @@ export function Avatar({
   );
 }
 
+/** Beside the name of whoever has no account. */
+export function GuestMark({ className = "" }: { className?: string }) {
+  return (
+    <span
+      className={`shrink-0 rounded-md px-1.5 text-xs leading-5 font-medium ${className || "bg-(--cal-hover) text-(--cal-ink)"}`}
+    >
+      Guest
+    </span>
+  );
+}
+
 export function Notice({ children }: { children: ReactNode }) {
   return (
     <p

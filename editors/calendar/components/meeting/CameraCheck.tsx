@@ -78,8 +78,12 @@ export function CameraCheck({
             className={`absolute inset-0 size-full object-cover ${mirror && preview.track.getSourceTrackSettings().facingMode !== "environment" ? "-scale-x-100" : ""}`}
           />
         ) : (
-          <div className="mb-10 flex max-w-sm flex-col items-center gap-4 px-6 text-center text-sm text-(--cal-dim)">
-            <Avatar id={id} name={name} className="size-24 text-3xl" />
+          <div className="mb-10 flex max-w-sm flex-col items-center gap-4 px-6 text-center text-sm text-(--cal-dim) max-md:gap-2!">
+            <Avatar
+              id={id}
+              name={name}
+              className="size-24 text-3xl max-md:size-11! max-md:text-base!"
+            />
             {/* The preview gives the camera to the call, which starts it. */}
             {!joining &&
               (preview.error ??

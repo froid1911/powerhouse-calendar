@@ -4,6 +4,7 @@
  */
 import type * as LiveKit from "livekit-client";
 import type { Participant, Room, VideoTrack } from "livekit-client";
+import { isGuest, NEWS_TOPIC, withoutMark } from "../../../lib/call-guests.js";
 import { CallCancelled, keepTrying } from "./connect.js";
 
 import { roomMedia, speakers, type MicReport } from "./call/room-media.js";
@@ -16,6 +17,8 @@ export type Person = {
   id: string;
   name: string;
   isLocal: boolean;
+  /** Without an account: anybody can have typed the name. */
+  isGuest: boolean;
   micOn: boolean;
   speaking: boolean;
   weakConnection: boolean;
@@ -137,10 +140,12 @@ function describe(participant: Participant, isLocal: boolean): Person {
       screen = publication.videoTrack;
     else camera = publication.videoTrack;
   }
+  const { identity, name = "" } = participant;
   return {
-    id: memberIds.get(participant.identity) ?? participant.identity,
-    name: participant.name || "Guest",
+    id: memberIds.get(identity) ?? identity,
+    name: (isGuest(identity) ? withoutMark(name) : name) || "Guest",
     isLocal,
+    isGuest: isGuest(identity),
     micOn: participant.isMicrophoneEnabled,
     speaking: participant.isSpeaking,
     weakConnection: ["poor", "lost"].includes(
@@ -198,6 +203,8 @@ export type JoinOptions = {
   isGuest?: boolean;
   /** Runs when the page closes during the call. */
   onPageClose: () => void;
+  /** The server says that something changed. Only guests are told this way. */
+  onNews?: () => void;
 };
 
 let pageClosed: (() => void) | null = null;
@@ -367,7 +374,10 @@ async function openRoom(
       refresh();
     })
     .on(RoomEvent.DataReceived, (payload, participant, _kind, topic) => {
-      if (topic !== REACTION_TOPIC || !isCall()) return;
+      if (!isCall()) return;
+      // From the server alone. Others in the call can send it too.
+      if (topic === NEWS_TOPIC && !participant) options.onNews?.();
+      if (topic !== REACTION_TOPIC) return;
       const emoji = new TextDecoder().decode(payload);
       // Others send this, so only the known reactions are shown.
       if (REACTIONS.some((item) => item === emoji)) {

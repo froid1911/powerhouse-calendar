@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   NoAnswer,
+  type Changed,
   type Knocked,
   type Looked,
   type PassGiven,
@@ -15,7 +16,7 @@ const card = {
   ...{ title: "Planning", startsAt: null, endsAt: null, allDay: false },
 };
 const room = {
-  ...{ ...card, locked: false, hand: false, chat: [] },
+  ...{ ...card, locked: false, hand: false, chat: [], raisedHands: [] },
   you: { callId: "g_1", name: "Anna" },
   people: [],
 };
@@ -32,7 +33,13 @@ const store = () => {
 };
 
 /** What the server says now, and what it was asked. */
-let says: { look: Looked; knock: Knocked; state: Visited; pass: PassGiven };
+let says: {
+  look: Looked;
+  knock: Knocked;
+  state: Visited;
+  pass: PassGiven;
+  change: Changed;
+};
 let isAway: boolean;
 let asked: string[];
 let local: ReturnType<typeof store>;
@@ -67,6 +74,8 @@ const load = async () => {
       pass: (key) => answer(`pass ${key}`, says.pass),
       leave: async (key) => void asked.push(`leave ${key}`),
       closing: (key) => void asked.push(`closing ${key}`),
+      chat: (key, text) => answer(`chat ${key} ${text}`, says.change),
+      hand: (key, raised) => answer(`hand ${key} ${raised}`, says.change),
     },
   });
   await visit.refresh();
@@ -91,6 +100,7 @@ beforeEach(() => {
     knock: { state: "WAITING", key: "k1" },
     state: WAITS,
     pass: { url: "wss://x", token: "t" },
+    change: IN,
   };
   isAway = hidden = false;
   asked = [];
@@ -392,5 +402,76 @@ describe("a pass", () => {
     says.pass = { state: "REMOVED" };
     await expect(visit.pass()).rejects.toBeInstanceOf(VisitOver);
     expect(view()).toEqual({ at: "shut", why: "REMOVED" });
+  });
+});
+
+describe("messages and hands", () => {
+  const line = (text: string) => ({
+    ...{ id: text, callId: "g_1", name: "Anna", text, isGuest: true },
+    at: "2027-03-02T14:00:00.000Z",
+  });
+  const withLines = (...texts: string[]): Visited => ({
+    ...{ state: "IN", room: { ...room, chat: texts.map(line) } },
+  });
+  const shown = () => {
+    const now = view();
+    return now.at === "call" && now.room?.chat.map(({ text }) => text);
+  };
+  beforeEach(letIn);
+
+  it("are on the page as soon as the server has them", async () => {
+    asked.length = 0;
+    says.change = withLines("Hello");
+    expect(await visit.say("Hello")).toBeNull();
+    expect(await visit.raiseHand(true)).toBeNull();
+    expect(asked).toEqual(["chat k1 Hello", "hand k1 true"]);
+    expect(shown()).toEqual(["Hello"]);
+    expect(due?.ms).toBe(60_000);
+  });
+
+  it("say why they didn't work, and the call goes on", async () => {
+    says.change = { error: "TOO_FAST", retryAfter: 10 };
+    expect(await visit.say("Hello")).toMatch(/too fast/);
+    says.change = { error: "NOT_IN_CALL", retryAfter: 3 };
+    expect(await visit.raiseHand(true)).toMatch(/aren't connected/);
+    isAway = true;
+    expect(await visit.say("Hello")).toMatch(/wasn't sent/);
+    expect(await visit.raiseHand(true)).toMatch(/didn't work/);
+    expect(view().at).toBe("call");
+  });
+
+  it("notice that the guest was removed", async () => {
+    says.change = { state: "REMOVED" };
+    await visit.say("Hello");
+    expect(view()).toEqual({ at: "shut", why: "REMOVED" });
+  });
+
+  it("aren't lost to an older answer that comes later", async () => {
+    let old: (answer: Visited) => void = () => undefined;
+    const slow = new Promise<Visited>((done) => (old = done));
+    vi.spyOn(visit["deps"].api, "state").mockReturnValueOnce(slow);
+    visit.news();
+    says.change = says.state = withLines("Hello");
+    await visit.say("Hello");
+    old(withLines());
+    await vi.waitFor(() => expect(asked.at(-1)).toBe("state k1"));
+    expect(shown()).toEqual(["Hello"]);
+  });
+
+  it("news are asked for at once, and once more if they came meanwhile", async () => {
+    asked.length = 0;
+    visit.news();
+    visit.news();
+    visit.news();
+    await vi.waitFor(() => expect(asked).toEqual(["state k1", "state k1"]));
+    await new Promise((done) => setTimeout(done));
+    expect(asked).toHaveLength(2);
+  });
+
+  it("asks nothing for news once the call is over", async () => {
+    visit.leave();
+    asked.length = 0;
+    visit.news();
+    expect(asked).toEqual([]);
   });
 });

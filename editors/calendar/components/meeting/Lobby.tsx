@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { CalendarRoom } from "../../lib/api.js";
+import { waitingIn } from "../../lib/guests.js";
 
 import { useVoiceOptions } from "../../lib/call/voice-options.js";
 import { CameraCheck } from "./CameraCheck.js";
@@ -52,6 +53,14 @@ export function Lobby({
           others.length === 1 ? "is" : "are"
         } here.`;
 
+  const knocking = waitingIn(room).map(({ name }) => name);
+  const knocks =
+    knocking.length === 0
+      ? null
+      : knocking.length < 3
+        ? `${knocking.join(" and ")} ${knocking.length === 1 ? "is" : "are"} waiting to be let in.`
+        : `${knocking.length} people are waiting to be let in.`;
+
   return (
     <div className="m-auto grid w-full max-w-5xl items-center gap-x-14 gap-y-8 p-4 md:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]!">
       <CameraCheck
@@ -92,6 +101,12 @@ export function Lobby({
             )}
             <p className="text-sm text-(--cal-dim)">{presence}</p>
           </div>
+          <p
+            role="status"
+            className="mt-2 text-sm font-medium [overflow-wrap:anywhere]"
+          >
+            {knocks}
+          </p>
         </div>
         {needsName && (
           <Field label="Your name">

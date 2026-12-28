@@ -1,10 +1,12 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
+import { can } from "../../../../lib/schedule.js";
 import type { CalendarRoom } from "../../lib/api.js";
 import { CallCancelled } from "../../lib/connect.js";
 import {
@@ -22,14 +24,19 @@ import {
   subscribeCall,
   type CallEnd,
 } from "../../lib/livekit.js";
+import { knockText, ringFor, waitingIn } from "../../lib/guests.js";
 import type {
+  CallActions,
   MeetingApi,
   MeetingHost,
   RoomInCall,
+  TeamActions,
 } from "../../lib/meeting-host.js";
 import { isPageHidden, messageOf } from "../../lib/page.js";
 import { formatTime } from "../../lib/schedule.js";
+import { useGuestLink } from "../../lib/use-guest-link.js";
 import { useNow } from "../../lib/use-now.js";
+import { GuestLink } from "../GuestLink.js";
 import { Icon } from "../icons.js";
 import { Button, IconButton, Notice, Spinner, useDismiss } from "../ui.js";
 import { Lobby, type JoinChoice } from "./Lobby.js";
@@ -38,6 +45,7 @@ import { CallWarnings } from "./CallWarnings.js";
 import { RoundButton } from "./RoundButton.js";
 import { SidePanel, type Panel } from "./SidePanel.js";
 import { Stage } from "./Stage.js";
+import { WaitingCard } from "./Waiting.js";
 
 export const useCall = () => useSyncExternalStore(subscribeCall, getCall);
 
@@ -50,6 +58,8 @@ const ENDS: Record<CallEnd | "left", string> = {
 };
 
 const ROOM_REFRESH_MS = 8000;
+/** As the document of a meeting takes them. */
+const LONGEST_MESSAGE = 2000;
 
 /**
  * Decides whether a meeting should stay subscribed to room events (`active`)
@@ -146,7 +156,8 @@ function useRoom(
     return startLobbyPoll(() => loadRef.current());
   }, [api, roomId, active, poll]);
 
-  return { room, setRoom, error };
+  const reload = useCallback(() => loadRef.current(), []);
+  return { room, setRoom, error, reload };
 }
 
 /** A whole meeting, from the lobby to the goodbye. It fills its parent. */
@@ -170,27 +181,42 @@ export function Meeting({
   const inCall = call.roomId === roomId && call.status !== "idle";
   const end = left ? "left" : call.roomId === roomId ? call.end : null;
   const { active, poll } = roomSyncMode({ inCall, end, joining });
-  const { room, setRoom, error } = useRoom(api, roomId, active, poll);
+  const { room, setRoom, error, reload } = useRoom(api, roomId, active, poll);
+  const mayInvite = me !== null && can(me.role, "createEvent", false);
+  const guestLink = useGuestLink(
+    api,
+    inCall && mayInvite ? roomId : null,
+    notify,
+  );
 
   useEffect(() => {
     if (room) nameCallIds(room.callIds);
   }, [room]);
 
-  const change = useCallback(
+  /** Says why it didn't work, or gives null. */
+  const attempt = useCallback(
     async (
       action: (api: MeetingApi) => Promise<CalendarRoom>,
-    ): Promise<boolean> => {
-      if (!api) return false;
+    ): Promise<string | null> => {
+      if (!api) return "The calendar server can't be reached.";
       try {
         setRoom(await action(api));
-        return true;
+        return null;
       } catch (cause) {
-        notify(messageOf(cause), "error");
-        return false;
+        // What is on the screen may be the reason.
+        void reload();
+        return messageOf(cause);
       }
     },
-    [api, notify, setRoom],
+    [api, setRoom, reload],
   );
+  const change = async (
+    action: (api: MeetingApi) => Promise<CalendarRoom>,
+  ): Promise<boolean> => {
+    const why = await attempt(action);
+    if (why) notify(why, "error");
+    return !why;
+  };
 
   // Whoever goes away while it still tries doesn't want to end up in the call.
   const trying = useRef<AbortController | null>(null);
@@ -269,6 +295,7 @@ export function Meeting({
   }
 
   if (inCall && call.status !== "connecting") {
+    const link = meetingLink(roomId);
     return (
       <InCall
         room={room}
@@ -278,9 +305,31 @@ export function Meeting({
           me?.role === "OWNER" ||
           me?.role === "ADMIN"
         }
-        link={meetingLink(roomId)}
-        change={change}
-        notify={notify}
+        does={{
+          sendChat: (text) =>
+            attempt((from) => from.sendRoomChat(roomId, text)),
+          setHand: (raised) => attempt((from) => from.setHand(roomId, raised)),
+          longest: LONGEST_MESSAGE,
+        }}
+        team={{
+          link,
+          copyLink: () =>
+            void navigator.clipboard.writeText(link).then(
+              () => notify("Link copied"),
+              () => notify("The link couldn't be copied", "error"),
+            ),
+          guestLink,
+          answer: (guestId, letIn) =>
+            change((from) => from.answerGuest(roomId, guestId, letIn)),
+          remove: (id) =>
+            void change((from) => from.removeFromRoom(roomId, id)),
+          lowerHand: (id) =>
+            void change((from) => from.setHand(roomId, false, id)),
+          lock: (locked) =>
+            void change((from) => from.updateRoom(roomId, { locked })),
+          allowGuests: (allowGuests) =>
+            void change((from) => from.updateRoom(roomId, { allowGuests })),
+        }}
         onLeave={() => void leave()}
         onEnd={() => void endForAll()}
         onMinimize={onMinimize}
@@ -346,9 +395,8 @@ export function InCall({
   room,
   myId,
   isHost,
-  link,
-  change,
-  notify,
+  does,
+  team = null,
   onLeave,
   onEnd,
   onMinimize,
@@ -356,15 +404,11 @@ export function InCall({
   room: RoomInCall;
   myId: string;
   isHost: boolean;
-  /** For passing on. Without one, nothing offers it. */
-  link: string | null;
-  /** Without it there are no messages and no raised hands. */
-  change?: (
-    action: (api: MeetingApi) => Promise<CalendarRoom>,
-  ) => Promise<boolean>;
-  notify: MeetingHost["notify"];
+  does: CallActions;
+  /** Null for a guest. */
+  team?: TeamActions | null;
   onLeave: () => void;
-  onEnd: () => void;
+  onEnd?: () => void;
   onMinimize?: () => void;
 }) {
   const call = useCall();
@@ -380,6 +424,12 @@ export function InCall({
   const canShare = "getDisplayMedia" in (navigator.mediaDevices ?? {});
   // The small browser of a mail program has none: one can only listen there.
   const canTalk = "getUserMedia" in (navigator.mediaDevices ?? {});
+
+  const waiting = team ? waitingIn(room) : [];
+  const knocks = knockText(waiting);
+  const who = waiting.map(({ id }) => id).join();
+  const ring = useEffectEvent(() => ringFor(waiting));
+  useEffect(() => ring(), [who]);
 
   // Says who came and who left.
   useEffect(() => {
@@ -435,13 +485,6 @@ export function InCall({
     return () => window.removeEventListener("keydown", onKey);
   }, [settings, canTalk]);
 
-  const copyLink = () => {
-    if (!link) return;
-    navigator.clipboard.writeText(link).then(
-      () => notify("Link copied"),
-      () => notify("The link couldn't be copied", "error"),
-    );
-  };
   const togglePanel = (next: Panel | null) => {
     // What was said while the chat was open has been read.
     if (panel === "chat") setSeen(room.chat.length);
@@ -453,7 +496,23 @@ export function InCall({
       : (news ?? null);
 
   return (
-    <div className="flex size-full flex-col">
+    <div
+      tabIndex={-1}
+      data-focus-home=""
+      className="flex size-full flex-col outline-none!"
+    >
+      {team && (
+        <p role="status" className="sr-only">
+          {knocks && `${knocks}. The buttons are at the top of the meeting.`}
+        </p>
+      )}
+      {team && panel !== "people" && (
+        <WaitingCard
+          waiting={waiting}
+          onAnswer={team.answer}
+          onShow={() => togglePanel("people")}
+        />
+      )}
       <div className="relative flex min-h-0 flex-1 gap-3 p-3 pb-0">
         <div className="relative min-w-0 flex-1">
           <Stage people={call.people} raisedHands={room.raisedHands} />
@@ -504,20 +563,25 @@ export function InCall({
               </span>
             ))}
           </div>
-          {link && call.people.length === 1 && !panel && !call.screenOn && (
+          {team && call.people.length === 1 && !panel && !call.screenOn && (
             <div className="cal-pop absolute bottom-4 left-4 z-10 max-w-80 rounded-2xl bg-(--cal-surface) p-5 text-sm shadow-(--cal-shadow) max-sm:hidden!">
               <p className="text-base font-medium">You're the only one here</p>
               <p className="mt-1 text-(--cal-dim)">
-                Send this link to the people you want to meet.
+                Send a link to the people you want to meet.
               </p>
               <Button
                 variant="primary"
                 icon="copy"
                 className="mt-4"
-                onClick={copyLink}
+                onClick={team.copyLink}
               >
-                Copy link
+                Copy team link
               </Button>
+              {team.guestLink && room.allowGuests && (
+                <div className="mt-3">
+                  <GuestLink controls={team.guestLink} me={myId} />
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -528,25 +592,9 @@ export function InCall({
             people={call.people}
             myId={myId}
             isHost={isHost}
-            link={link}
+            does={does}
+            team={team}
             onClose={() => togglePanel(null)}
-            onCopy={copyLink}
-            onSend={async (text) =>
-              (await change?.((api) => api.sendRoomChat(room.id, text))) ??
-              false
-            }
-            onRemove={(id) =>
-              void change?.((api) => api.removeFromRoom(room.id, id))
-            }
-            onLowerHand={(id) =>
-              void change?.((api) => api.setHand(room.id, false, id))
-            }
-            onLock={(locked) =>
-              void change?.((api) => api.updateRoom(room.id, { locked }))
-            }
-            onAllowGuests={(allowGuests) =>
-              void change?.((api) => api.updateRoom(room.id, { allowGuests }))
-            }
           />
         )}
       </div>
@@ -623,16 +671,14 @@ export function InCall({
               </Popup>
             )}
           </div>
-          {change && (
-            <RoundButton
-              icon="hand"
-              label={handUp ? "Lower your hand" : "Raise your hand"}
-              on={handUp}
-              onClick={() =>
-                void change((api) => api.setHand(room.id, !handUp))
-              }
-            />
-          )}
+          <RoundButton
+            icon="hand"
+            label={handUp ? "Lower your hand" : "Raise your hand"}
+            on={handUp}
+            onClick={() =>
+              void does.setHand(!handUp).then((why) => why && setNews(why))
+            }
+          />
           <div className="relative">
             <button
               type="button"
@@ -685,13 +731,13 @@ export function InCall({
               className="max-sm:hidden!"
             />
           )}
-          {link && (
+          {team && (
             <IconButton
               icon="info"
               label="Meeting details"
               aria-pressed={panel === "info"}
               onClick={() => togglePanel("info")}
-              className="aria-pressed:text-(--cal-accent) max-sm:hidden!"
+              className="aria-pressed:text-(--cal-accent)"
             />
           )}
           <span className="relative">
@@ -704,18 +750,16 @@ export function InCall({
             />
             <Count value={call.people.length} />
           </span>
-          {change && (
-            <span className="relative">
-              <IconButton
-                icon="chat"
-                label={unread ? `Messages, ${unread} new` : "Messages"}
-                aria-pressed={panel === "chat"}
-                onClick={() => togglePanel("chat")}
-                className="aria-pressed:text-(--cal-accent)"
-              />
-              {unread > 0 && <Count value={unread} strong />}
-            </span>
-          )}
+          <span className="relative">
+            <IconButton
+              icon="chat"
+              label={unread ? `Messages, ${unread} new` : "Messages"}
+              aria-pressed={panel === "chat"}
+              onClick={() => togglePanel("chat")}
+              className="aria-pressed:text-(--cal-accent)"
+            />
+            {unread > 0 && <Count value={unread} strong />}
+          </span>
         </div>
       </footer>
     </div>

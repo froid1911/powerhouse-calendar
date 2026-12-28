@@ -91,6 +91,22 @@ export type CalendarSnapshot = {
 
 export type CalendarFeatures = { live: boolean; checksIdentity: boolean };
 
+/** Somebody without an account, who came with the guest link. */
+export type RoomGuest = {
+  /** What LiveKit calls them, too. */
+  id: string;
+  name: string;
+  state: "WAITING" | "IN";
+  /** Somebody from the team has a name like this. */
+  sameName: boolean;
+};
+
+export type GuestLink = {
+  url: string;
+  madeBy: string;
+  madeByName: string;
+};
+
 export type CalendarRoom = {
   id: string;
   title: string;
@@ -112,6 +128,8 @@ export type CalendarRoom = {
   raisedHands: string[];
   /** What LiveKit calls the people of this meeting, and who they are. */
   callIds: Array<{ callId: string; id: string }>;
+  /** Those who wait and those in the call. Empty for whoever isn't a member. */
+  guests: RoomGuest[];
 };
 
 export type CalendarChange = { kind: string; roomId: string | null };
@@ -152,7 +170,10 @@ const ROOM = `
   chat { id authorId authorName text at }
   raisedHands
   callIds { callId id }
+  guests { id name state sameName }
 `;
+
+const GUEST_LINK = "path madeBy madeByName";
 
 const EVENT_VARIABLES = {
   title: "String",
@@ -213,6 +234,7 @@ export function useGraphqlBase(): string | null {
 }
 
 type Variables = Record<string, unknown>;
+type GuestLinkAnswer = Omit<GuestLink, "url"> & { path: string };
 
 const SSE_RETRY_MIN_MS = 1_500;
 const SSE_RETRY_MAX_MS = 30_000;
@@ -305,7 +327,7 @@ export class CalendarApi {
     const declared = names.map((name) => `$${name}:${all[name]}`).join(",");
     const passed = names.map((name) => `${name}:$${name}`).join(",");
     return this.call(
-      `mutation(${declared}){ ${field}(${passed}) { ${selection} } }`,
+      `mutation(${declared}){ ${field}(${passed})${selection && ` { ${selection} }`} }`,
       values,
       keepalive,
     );
@@ -557,6 +579,47 @@ export class CalendarApi {
       { raised: "Boolean!", participantId: "String" },
       { raised, participantId },
     );
+  }
+
+  /** Lets somebody in who waits, or refuses them until the call ends. */
+  answerGuest(roomId: string, guestId: string, letIn: boolean) {
+    return this.room(
+      "calendarAnswerGuest",
+      roomId,
+      { guestId: "String!", letIn: "Boolean!" },
+      { guestId, letIn },
+    );
+  }
+
+  /** The link for people without an account, or null when none works now. */
+  async guestLink(roomId: string): Promise<GuestLink | null> {
+    const found = await this.call<GuestLinkAnswer | null>(
+      `query($roomId:String!,$actorId:String){ calendarGuestLink(roomId:$roomId,actorId:$actorId){ ${GUEST_LINK} } }`,
+      { roomId, actorId: this.actorId },
+    );
+    return found && this.whole(found);
+  }
+
+  /** Makes the meeting's guest link, or gives the one it has. */
+  async makeGuestLink(roomId: string): Promise<GuestLink> {
+    return this.whole(
+      await this.mutate<GuestLinkAnswer>(
+        "calendarMakeGuestLink",
+        { roomId },
+        {},
+        {},
+        GUEST_LINK,
+      ),
+    );
+  }
+
+  stopGuestLink(roomId: string): Promise<boolean> {
+    return this.mutate("calendarStopGuestLink", { roomId }, {}, {}, "");
+  }
+
+  /** The Switchboard knows its own path, and the browser where it is. */
+  private whole({ path, ...rest }: GuestLinkAnswer): GuestLink {
+    return { ...rest, url: new URL(path, this.endpoint).href };
   }
 
   voicePass(roomId: string): Promise<{ url: string; token: string }> {

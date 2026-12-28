@@ -25,6 +25,8 @@ it("asks each address for what it takes, and no more", async () => {
   await api.state("k");
   await api.pass("k");
   await api.leave("k");
+  await api.chat("k", "Hello");
+  await api.hand("k", true);
   expect(asked.map(({ url, body }) => [url.slice(BASE.length), body])).toEqual([
     ["/look", { link: "a.b" }],
     ["/knock", { link: "a.b", name: "Anna" }],
@@ -32,6 +34,8 @@ it("asks each address for what it takes, and no more", async () => {
     ["/state", { key: "k" }],
     ["/pass", { key: "k" }],
     ["/leave", { key: "k" }],
+    ["/chat", { key: "k", text: "Hello" }],
+    ["/hand", { key: "k", raised: true }],
   ]);
   for (const { init } of asked)
     expect(init).toMatchObject({ method: "POST", credentials: "omit" });

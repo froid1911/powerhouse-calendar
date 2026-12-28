@@ -27,17 +27,6 @@
 }
 
 /* Outside the layers, to rank above the utilities of the members' lobby. */
-@media (max-width: 47.99rem) {
-  /* The reason why there is no picture has to fit above the switches. */
-  .guest-picture .size-24 {
-    width: 2.75rem;
-    height: 2.75rem;
-    font-size: 1rem;
-  }
-  .guest-picture .gap-4 {
-    gap: 0.5rem;
-  }
-}
 @media (max-width: 47.99rem) and (max-height: 32rem) {
   .guest-picture .size-24,
   .guest-picture .gap-4 {

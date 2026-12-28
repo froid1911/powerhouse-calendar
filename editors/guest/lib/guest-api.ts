@@ -20,6 +20,8 @@ export type Shut = "REFUSED" | "REMOVED" | "GONE";
 export type GuestRoom = Card & {
   locked: boolean;
   hand: boolean;
+  /** The call ids of those whose hand is up, also the reader's own. */
+  raisedHands: string[];
   you: { callId: string; name: string };
   people: Array<{ callId: string; name: string; isGuest: boolean }>;
   chat: Array<{
@@ -60,6 +62,11 @@ export type PassGiven =
   | { state: Shut | "LEFT" }
   | { state: "WAITING" };
 
+/** What comes back for a message or a hand. */
+export type Changed =
+  | Visited
+  | Refusal<"TOO_FAST" | "NOT_IN_CALL" | "EMPTY" | "TOO_LONG" | "RAISED">;
+
 /** No answer, or none that says anything: the same question can be put again. */
 export class NoAnswer extends Error {
   constructor() {
@@ -87,6 +94,14 @@ export class GuestApi {
 
   pass(key: string): Promise<PassGiven> {
     return this.ask("pass", { key });
+  }
+
+  chat(key: string, text: string): Promise<Changed> {
+    return this.ask("chat", { key, text });
+  }
+
+  hand(key: string, raised: boolean): Promise<Changed> {
+    return this.ask("hand", { key, raised });
   }
 
   /** Goes. Whoever didn't hear it sees that nobody asks any more. */

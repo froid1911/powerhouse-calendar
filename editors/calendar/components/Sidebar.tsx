@@ -231,9 +231,12 @@ function MiniMonth({
 /** Shows that a call goes on while the reader is in the calendar. */
 export function CallPill({
   title,
+  knocks,
   onReturn,
 }: {
   title: string;
+  /** Who asks to join, or null. */
+  knocks: string | null;
   onReturn: () => void;
 }) {
   return (
@@ -243,7 +246,9 @@ export function CallPill({
       className="flex h-10 min-w-0 items-center gap-2 rounded-full bg-(--cal-now) px-4 text-sm font-medium text-white dark:text-black!"
     >
       <Icon name="video" className="text-lg" />
-      <span className="truncate">Back to {title}</span>
+      <span role="status" className="truncate">
+        {knocks ? `${knocks}: back to the call` : `Back to ${title}`}
+      </span>
     </button>
   );
 }

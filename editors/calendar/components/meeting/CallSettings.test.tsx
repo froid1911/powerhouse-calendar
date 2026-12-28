@@ -65,6 +65,7 @@ it("shows five call pages, with icon tabs on phones and stored microphone choice
         chat: [],
         raisedHands: [],
         callIds: [],
+        guests: [],
       }}
       myId="me"
       defaultName="Me"
