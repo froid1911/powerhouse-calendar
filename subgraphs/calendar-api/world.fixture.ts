@@ -245,7 +245,8 @@ export function setUpWorld(members: Level = "WRITE") {
           counts.sql += 1;
           return node;
         },
-        transformResult: ({ result }) => Promise.resolve(result),
+        // A Switchboard's own database doesn't say how many rows it changed.
+        transformResult: ({ result: { rows } }) => Promise.resolve({ rows }),
       }),
   };
   type Handler = (request: Request) => Promise<Response>;

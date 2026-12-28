@@ -146,13 +146,14 @@ export async function setHand(
   id: string,
   hand: boolean,
 ): Promise<boolean> {
-  const { numUpdatedRows } = await db
+  const changed = await db
     .updateTable("guest_visits")
     .set({ hand })
     .where("id", "=", id)
     .where("state", "=", "IN")
-    .executeTakeFirst();
-  return numUpdatedRows > 0n;
+    .returning("id")
+    .execute();
+  return changed.length > 0;
 }
 
 export async function addLine(db: Db, line: GuestChatLine): Promise<void> {
@@ -183,13 +184,15 @@ export async function move(
   from: readonly VisitState[],
   to: Pick<GuestVisit, "state"> & Partial<GuestVisit>,
 ): Promise<boolean> {
-  const { numUpdatedRows } = await db
+  const changed = await db
     .updateTable("guest_visits")
     .set(to)
     .where("id", "=", id)
     .where("state", "in", from)
-    .executeTakeFirst();
-  return numUpdatedRows > 0n;
+    // A Switchboard on PGlite doesn't say how many rows it changed.
+    .returning("id")
+    .execute();
+  return changed.length > 0;
 }
 
 /** The call is over for these: whoever wants to come back asks again. */
