@@ -60,8 +60,8 @@ const IDLE: CallState = {
 
 let state: CallState = IDLE;
 let room: Room | null = null;
-/** Counts up with every call that starts or is left. */
-let calls = 0;
+/** Aborted when the call is left, also while it still connects. */
+let leaving = new AbortController();
 const listeners = new Set<() => void>();
 const sounds = new Map<string, HTMLMediaElement[]>();
 
@@ -172,34 +172,36 @@ export type JoinOptions = {
 
 let pageClosed: (() => void) | null = null;
 function onPageHide(event: PageTransitionEvent): void {
-  if (room && !event.persisted) pageClosed?.();
+  if (state.status !== "idle" && !event.persisted) pageClosed?.();
 }
 
 export async function connectCall(options: JoinOptions): Promise<void> {
   await leaveCall();
-  const mine = calls;
-  const cancelled = () => calls !== mine;
+  const left = leaving.signal;
   set({
     ...IDLE,
     status: "connecting",
     roomId: options.roomId,
     title: options.title,
   });
+  pageClosed = options.onPageClose;
+  window.addEventListener("pagehide", onPageHide);
   try {
     const livekit = await loadLiveKit();
     await keepTrying(
       options.pass,
-      (pass) => openRoom(livekit, pass, options, cancelled),
-      { cancelled, waiting: () => set({ waiting: true }) },
+      (pass) => openRoom(livekit, pass, options, left),
+      { left, waiting: () => set({ waiting: true }) },
     );
   } catch (error) {
-    if (!cancelled()) set(IDLE);
+    if (!left.aborted) set(IDLE);
     throw error;
   }
   set({ status: "connected", waiting: false });
   refresh();
   if (options.micOn) await setMicrophone(true);
-  if (options.cameraOn) await setCamera(true);
+  // Another call may have begun while the microphone started.
+  if (options.cameraOn && !left.aborted) await setCamera(true);
 }
 
 /** One try. A room that didn't open is gone without a trace. */
@@ -207,7 +209,7 @@ async function openRoom(
   livekit: typeof LiveKit,
   pass: Pass,
   options: JoinOptions,
-  cancelled: () => boolean,
+  left: AbortSignal,
 ): Promise<void> {
   const { DisconnectReason, Room: LiveKitRoom, RoomEvent, Track } = livekit;
   const joined = new LiveKitRoom({
@@ -222,8 +224,8 @@ async function openRoom(
   });
   let opened = false;
   room = joined;
-  pageClosed = options.onPageClose;
-  window.addEventListener("pagehide", onPageHide);
+  /** A room that failed or was left has nothing more to say. */
+  const isCall = () => room === joined && opened;
   for (const event of [
     RoomEvent.ParticipantConnected,
     RoomEvent.ParticipantDisconnected,
@@ -240,6 +242,7 @@ async function openRoom(
   }
   joined
     .on(RoomEvent.TrackSubscribed, (track, publication) => {
+      if (room !== joined) return;
       if (track.kind === Track.Kind.Audio) {
         const element = track.attach();
         element.hidden = true;
@@ -255,13 +258,16 @@ async function openRoom(
       }
       refresh();
     })
-    .on(RoomEvent.Reconnecting, () => set({ status: "reconnecting" }))
+    .on(RoomEvent.Reconnecting, () => {
+      if (isCall()) set({ status: "reconnecting" });
+    })
     .on(RoomEvent.Reconnected, () => {
+      if (!isCall()) return;
       set({ status: "connected" });
       refresh();
     })
     .on(RoomEvent.DataReceived, (payload, participant, _kind, topic) => {
-      if (topic !== REACTION_TOPIC) return;
+      if (topic !== REACTION_TOPIC || !isCall()) return;
       const emoji = new TextDecoder().decode(payload);
       // Others send this, so only the known reactions are shown.
       if (REACTIONS.some((item) => item === emoji)) {
@@ -270,7 +276,7 @@ async function openRoom(
     })
     .on(RoomEvent.Disconnected, (reason) => {
       // A try that fails isn't a call that ended.
-      if (room !== joined || !opened) return;
+      if (!isCall()) return;
       room = null;
       silence();
       const end: CallEnd =
@@ -286,10 +292,13 @@ async function openRoom(
     });
   try {
     await joined.connect(pass.url, pass.token);
-    if (cancelled()) throw new CallCancelled();
+    if (left.aborted) throw new CallCancelled();
     opened = true;
   } catch (error) {
-    if (room === joined) room = null;
+    if (room === joined) {
+      room = null;
+      silence();
+    }
     await joined.disconnect().catch(() => undefined);
     throw error;
   }
@@ -297,7 +306,8 @@ async function openRoom(
 
 export async function leaveCall(): Promise<void> {
   const current = room;
-  calls += 1;
+  leaving.abort();
+  leaving = new AbortController();
   room = null;
   silence();
   set(IDLE);
@@ -308,11 +318,14 @@ async function toggle(
   device: "camera" | "microphone" | "screen",
   action: (current: Room) => Promise<unknown>,
 ): Promise<void> {
-  if (!room) return;
+  const current = room;
+  if (!current) return;
   try {
-    await action(room);
+    await action(current);
+    if (room !== current) return;
     set({ error: null });
   } catch (error) {
+    if (room !== current) return;
     // Closing the browser's screen picker is a choice, not an error.
     const dismissed =
       device === "screen" && (error as Error)?.name === "NotAllowedError";

@@ -18,7 +18,7 @@ describe("joining a call", () => {
   function setup(answers: Array<Error | "call">) {
     const pauses: number[] = [];
     const passes: number[] = [];
-    let left = false;
+    const gone = new AbortController();
     const waiting = vi.fn();
     const run = () =>
       keepTrying(
@@ -30,12 +30,12 @@ describe("joining a call", () => {
             : Promise.reject(answer);
         },
         {
-          cancelled: () => left,
+          left: gone.signal,
           waiting,
           wait: (ms) => Promise.resolve(void pauses.push(ms)),
         },
       );
-    return { run, pauses, passes, waiting, leave: () => (left = true) };
+    return { run, pauses, passes, waiting, leave: () => gone.abort() };
   }
 
   it("gets in although the video server was restarting, each time with a fresh pass", async () => {
@@ -66,11 +66,23 @@ describe("joining a call", () => {
     expect(passes).toHaveLength(1);
   });
 
+  it("doesn't make somebody who leaves wait for the next try", async () => {
+    const gone = new AbortController();
+    const started = Date.now();
+    const run = keepTrying(
+      () => Promise.resolve(1),
+      () => Promise.reject(failure("ServerUnreachable")),
+      { left: gone.signal, waiting: () => setTimeout(() => gone.abort(), 20) },
+    );
+    await expect(run).rejects.toBeInstanceOf(CallCancelled);
+    expect(Date.now() - started).toBeLessThan(TRY_AGAIN_MS[0] / 2);
+  });
+
   it("passes on what Switchboard says when it gives no pass", async () => {
     const run = keepTrying(
       () => Promise.reject(new Error("Join the meeting first.")),
       () => Promise.resolve("call"),
-      { cancelled: () => false, waiting: () => undefined },
+      { left: new AbortController().signal, waiting: () => undefined },
     );
     await expect(run).rejects.toThrow("Join the meeting first.");
   });
@@ -88,4 +100,6 @@ it("tells a closed way from a silent server and a missing connection", () => {
   expect(connectProblem(closed).text).toContain("VPN");
   expect(connectProblem(gone()).text).toContain("doesn't answer");
   expect(connectProblem(gone(), false).text).toContain("You're offline");
+  const ended = Object.assign(failure("NotAllowed"), { status: 404 });
+  expect(connectProblem(ended).text).toContain("may have ended");
 });

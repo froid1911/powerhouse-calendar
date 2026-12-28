@@ -185,18 +185,16 @@ export function Meeting({
   );
 
   // Whoever goes away while it still tries doesn't want to end up in the call.
-  useEffect(
-    () => () => {
-      const { status, roomId: of } = getCall();
-      if (of === roomId && status === "connecting") void leaveCall();
-    },
-    [roomId],
-  );
+  const trying = useRef<AbortController | null>(null);
+  useEffect(() => () => trying.current?.abort(), [roomId]);
 
   async function join(choice: JoinChoice) {
     if (!api) return;
     setJoining(true);
     setJoinError(null);
+    const gone = new AbortController();
+    trying.current = gone;
+    gone.signal.addEventListener("abort", () => void leaveCall());
     try {
       const previous = getCall();
       if (
@@ -211,6 +209,7 @@ export function Meeting({
         roomId,
         choice.name || identity.name || "Guest",
       );
+      if (gone.signal.aborted) throw new CallCancelled();
       setRoom(joined);
       await connectCall({
         pass: () => api.voicePass(roomId),
@@ -226,6 +225,7 @@ export function Meeting({
       if (!(cause instanceof CallCancelled)) setJoinError(messageOf(cause));
       await api.leaveRoom(roomId).catch(() => undefined);
     }
+    trying.current = null;
     setJoining(false);
   }
 

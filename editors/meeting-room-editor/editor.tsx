@@ -16,6 +16,7 @@ export default function Editor({
   return (
     <div className="cal-app cal-stage fixed inset-0 z-100">
       <Meeting
+        key={document.header.id}
         calendar={calendar}
         roomId={document.header.id}
         onClose={close}
