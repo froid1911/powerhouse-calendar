@@ -11,6 +11,16 @@
     /* Behind the page, where a phone lets one pull further. */
     background: #f3f6fb;
   }
+  .guest-picture {
+    max-height: 60dvh;
+  }
+  /* A phone with its keyboard open: the name and the button come first. */
+  @media (max-width: 47.99rem) and (max-height: 32rem) {
+    .guest-picture {
+      aspect-ratio: auto;
+      height: 5.5rem;
+    }
+  }
   :root.dark body {
     background: #11141b;
   }

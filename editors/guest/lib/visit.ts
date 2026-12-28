@@ -62,6 +62,9 @@ export type VisitDeps = {
   isHidden: () => boolean;
 };
 
+/** Longer than a slow connection takes to bring the page again. */
+const UNLOADS_WITHIN_MS = 15_000;
+
 export class Visit {
   private state: VisitState = {
     view: { at: "loading" },
@@ -74,6 +77,9 @@ export class Visit {
   /** What they do makes an answer worthless that was asked for before it. */
   private turn = 0;
   private isAsking = false;
+  /** The page is being left. LiveKit hangs up then, which is no lost call. */
+  private isUnloading = false;
+  private endMeanwhile: CallEnd | null = null;
   private cancel: () => void = () => undefined;
   private readonly listeners = new Set<() => void>();
 
@@ -158,6 +164,10 @@ export class Visit {
   /** The call stopped without them leaving it. The server knows why. */
   async ended(end: CallEnd): Promise<void> {
     if (this.state.view.at !== "call") return;
+    if (this.isUnloading) {
+      this.endMeanwhile = end;
+      return;
+    }
     this.turn += 1;
     const { turn } = this;
     this.deps.keep.setCall(null);
@@ -190,8 +200,20 @@ export class Visit {
     throw new VisitOver();
   }
 
+  /** The browser is about to leave the page, but may still stay. */
+  unloading(): void {
+    this.isUnloading = true;
+    this.deps.after(UNLOADS_WITHIN_MS, () => {
+      this.isUnloading = false;
+      const end = this.endMeanwhile;
+      this.endMeanwhile = null;
+      if (end) void this.ended(end);
+    });
+  }
+
   /** The page goes away, maybe only to load again. */
   closing(): void {
+    this.isUnloading = true;
     const { at } = this.state.view;
     // Not from a page that isn't in the call: another one may be.
     if (this.key && (at === "waiting" || at === "closed" || at === "call"))

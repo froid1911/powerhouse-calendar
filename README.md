@@ -54,6 +54,10 @@ Switchboard signs a pass for each person who joins, valid for five minutes. With
 
 For development, copy `.env.example` to `.env` and run `bun run livekit`, which starts LiveKit in Docker with the keys of that file.
 
+## The guests' page
+
+Somebody without an account joins one meeting with a link: they type a name, ask, and a member lets them in. Switchboard serves the page at `/api/<package>/call`. Its files come from the package registry that Switchboard installs from (`PH_REGISTRY_URL`, or `packageRegistryUrl` in `powerhouse.config.json`), in the version that is installed. The page may load only this version's files and reach only this Switchboard, the registry and the LiveKit server.
+
 ## Limits
 
 - The calendar sends no email. For guests outside the calendar it opens a draft in your mail program and offers a calendar file (`.ics`).
@@ -73,6 +77,8 @@ For development, copy `.env.example` to `.env` and run `bun run livekit`, which 
 | `calendar-api`          | Subgraph: every read and write of the app, with its role checks, and the LiveKit passes. |
 | `calendar-index`        | Processor: tables of calendars, events and rooms.                                        |
 | `calendar`              | Drive app. The editors of both document types open the same views.                       |
+
+The guests' page, `editors/guest`, is a build of its own (`vite.guest.config.mjs`). It has no `index.ts` or `module.ts`, so Connect doesn't find it, and it holds nothing of Connect or Renown.
 
 **The icon.** A drive with this app gets the calendar icon (`assets/brand/app-icon.svg`) the first time somebody who may change the drive opens it. A new version of the icon replaces an earlier one; an icon that someone chose stays.
 
@@ -117,7 +123,7 @@ A document model with a `<name>.json` file or a `gen/` folder, and a subgraph cl
 
 - `vetra`: runs the `vetra` host (`ph run vetra`): Vetra Studio and a Switchboard.
 - `connect`: runs the `connect` host (`ph run connect`).
-- `build`: builds the package with `ph build`.
+- `build`: builds the package with `ph build`, then the guests' page (`editors/guest`) into `dist/browser/guest`.
 - `generate`: runs `ph generate`.
 - `test`, `test:watch`: run the tests with Vitest.
 - `test:coverage`: runs the tests and fails when reducer coverage is below 95%.

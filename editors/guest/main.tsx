@@ -36,7 +36,13 @@ const lookAgain = () => {
 };
 document.addEventListener("visibilitychange", lookAgain);
 window.addEventListener("online", lookAgain);
+// Both before LiveKit loads, which listens to them too and hangs up.
+window.addEventListener("beforeunload", () => visit.unloading());
 window.addEventListener("pagehide", () => visit.closing());
+// A page that the browser kept has said goodbye already.
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) location.reload();
+});
 // Another link pasted into the same tab.
 window.addEventListener("hashchange", () => location.reload());
 

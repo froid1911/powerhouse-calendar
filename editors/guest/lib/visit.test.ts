@@ -344,6 +344,30 @@ describe("the end of the call", () => {
     await vi.waitFor(() => expect(view().at).toBe("shut"));
   });
 
+  it("isn't taken for a lost call when the page loads again", async () => {
+    // The browser announces it, LiveKit hangs up, and a slow server lets
+    // the old page live on for a while.
+    keepFor(LINK, local, tab).setCall({ micOn: true, cameraOn: false });
+    asked.length = 0;
+    visit.unloading();
+    await visit.ended("lost");
+    expect(view().at).toBe("call");
+    visit.closing();
+    expect(asked).toEqual(["closing k1"]);
+    await load();
+    expect(view().at).toBe("call");
+  });
+
+  it("is told after all when the page stays", async () => {
+    visit.unloading();
+    const { run } = due!;
+    await visit.ended("lost");
+    run();
+    await vi.waitFor(() =>
+      expect(view()).toMatchObject({ at: "left", why: "LOST" }),
+    );
+  });
+
   it("closing the page says so, and the page of somebody at the door doesn't", async () => {
     visit.closing();
     expect(asked.at(-1)).toBe("closing k1");
