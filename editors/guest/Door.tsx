@@ -118,7 +118,7 @@ export function Meeting({
       {time && (
         <p className="mt-2 text-pretty text-(--cal-dim)">
           {time}
-          {!card.allDay && " your time"}
+          {!card.allDay && " your\u00a0time"}
         </p>
       )}
       {children}
