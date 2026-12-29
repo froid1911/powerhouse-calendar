@@ -15,6 +15,7 @@ export type MeetingApi = GuestLinkApi &
     CalendarApi,
     | "getRoom"
     | "joinRoom"
+    | "mayJoin"
     | "leaveRoom"
     | "endRoom"
     | "updateRoom"

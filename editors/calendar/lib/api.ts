@@ -529,6 +529,14 @@ export class CalendarApi {
     );
   }
 
+  /** Whether `joinRoom` would work. Throws for whoever may not see the meeting. */
+  mayJoin(roomId: string): Promise<boolean> {
+    return this.call(
+      `query($roomId:String!,$actorId:String){ calendarMayJoin(roomId:$roomId,actorId:$actorId) }`,
+      { roomId, actorId: this.actorId },
+    );
+  }
+
   joinRoom(roomId: string, name: string) {
     return this.room("calendarJoinRoom", roomId, { name: "String!" }, { name });
   }

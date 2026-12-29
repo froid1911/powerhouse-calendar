@@ -178,6 +178,62 @@ describe.each(["READ", "WRITE"] as const)("with %s for members", (level) => {
     });
   });
 
+  describe("calendarMayJoin says whether calendarJoinRoom would work", () => {
+    const joins = async (who: string) => {
+      const may = await world
+        .call<unknown>("calendarMayJoin", who, room)
+        .catch(() => false);
+      const done = world.call("calendarJoinRoom", who, { ...room, name: "X" });
+      if (may) await done;
+      else await expect(done).rejects.toThrow();
+      return may;
+    };
+
+    it("yes, after a host took them out of the call", async () => {
+      await world.comeIn(liveKit, OLA);
+      await world.comeIn(liveKit, MEL);
+      await world.call("calendarRemoveFromRoom", OLA, {
+        ...room,
+        participantId: MEL,
+      });
+      expect(await joins(MEL)).toBe(true);
+    });
+
+    it.each([OLA, ADA])(
+      "no, after they were taken off the calendar",
+      async (by) => {
+        await world.comeIn(liveKit, OLA);
+        await world.comeIn(liveKit, MEL);
+        // Ada doesn't manage the drive, so there Mel can still read it.
+        await world.call("calendarRemoveMember", by, {
+          ...drive,
+          memberId: MEL,
+        });
+        const kept = world.levels.get(MEL);
+        expect(kept).toBe(by === OLA ? undefined : level);
+        // Whoever may write to the drive comes in without being a member.
+        expect(await joins(MEL)).toBe(kept === "WRITE");
+      },
+    );
+
+    it("no for a locked room, but yes for its host", async () => {
+      await world.call("calendarUpdateRoomSettings", OLA, {
+        ...{ ...room, locked: true },
+      });
+      expect(await joins(MEL)).toBe(false);
+      expect(await joins(OLA)).toBe(true);
+    });
+
+    it("no for whoever isn't a member, once others are kept out", async () => {
+      expect(await joins(WIL)).toBe(true);
+      await world.call("calendarLeaveRoom", WIL, room);
+      await world.call("calendarUpdateRoomSettings", OLA, {
+        ...{ ...room, allowGuests: false },
+      });
+      expect(await joins(WIL)).toBe(false);
+    });
+  });
+
   describe("who is put out of a running call", () => {
     it("somebody who is removed from the calendar, at once and everywhere", async () => {
       await world.comeIn(liveKit, MEL);
