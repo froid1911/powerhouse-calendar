@@ -70,6 +70,8 @@ const remove = (id: string) =>
 const write = (key: string | undefined, text: unknown) =>
   world.ask("chat", { key, text });
 const inside = () => liveKit.inside("room-1");
+/** In the room that the meeting has now, which may be a new one. */
+const here = async () => liveKit.inside(await world.roomName());
 const say = (text: string, by = OLA) =>
   world.call("calendarSendRoomChat", by, { ...room, text });
 
@@ -346,7 +348,9 @@ describe("no pass, and out of the call", () => {
     expect(await knock("Anna", { key })).toMatchObject({ state: "REMOVED" });
     liveKit.enter("room-1", id);
     await world.seconds(20);
-    expect(inside()).toEqual([ola]);
+    expect(inside()).toEqual([]);
+    await world.comeIn(liveKit, OLA);
+    expect(await here()).toEqual([ola]);
   });
 
   it("Remove is for hosts", async () => {
@@ -414,7 +418,8 @@ describe("no pass, and out of the call", () => {
     expect(await pass(key)).toEqual({ status: 409, state: "LEFT" });
     liveKit.enter("room-1", id);
     await world.seconds(20);
-    expect(inside()).toEqual([ola]);
+    expect(inside()).toEqual([]);
+    expect(await here()).toEqual([ola]);
     const again = await knock("Anna", { key });
     expect(again).toMatchObject({ status: 200, state: "WAITING" });
     expect(again.key).not.toBe(key);
@@ -443,7 +448,8 @@ describe("no pass, and out of the call", () => {
     expect(await state(key)).toMatchObject({ state: "OVER" });
     expect(await pass(key)).toMatchObject({ status: 409, state: "OVER" });
     await world.seconds(20);
-    expect(inside()).toEqual([ola]);
+    // That version closed only the room it knows, which may be an old one.
+    expect(await here()).toEqual([]);
   });
 
   it("two minutes after the last member has left", async () => {
@@ -500,7 +506,9 @@ describe("no pass, and out of the call", () => {
     await remove(id);
     liveKit.enter("room-1", id);
     await world.seconds(20);
-    expect(inside()).toEqual([ola]);
+    expect(inside()).toEqual([]);
+    await world.comeIn(liveKit, OLA);
+    expect(await here()).toEqual([ola]);
   });
 });
 
@@ -582,18 +590,20 @@ describe("leaving", () => {
 describe("limits", () => {
   const from = (address: string) => ({ "x-forwarded-for": address });
 
-  it("20 knocks in 10 minutes for each address, whatever is before it", async () => {
+  it("20 knocks in 10 minutes for each address at a link, whatever is before it", async () => {
     const other = await world.makeLink(MEL, "room-2");
-    const ask = (at: number, address = "1.2.3.4") =>
+    const ask = (at: number, address = "1.2.3.4", to = link) =>
       world.ask(
         "knock",
-        { link: at % 2 ? link : other, name: "" },
+        { link: to, name: "" },
         from(`${at}.9.9.9, ${address}`),
       );
     for (let at = 0; at < 20; at += 1)
       expect(await ask(at)).toMatchObject({ error: "NAME" });
     expect(await ask(20)).toMatchObject({ status: 429, error: "SLOW_DOWN" });
     expect(await ask(20, "5.6.7.8")).toMatchObject({ error: "NAME" });
+    // A whole office has one address, and may have two meetings.
+    expect(await ask(20, "1.2.3.4", other)).toMatchObject({ error: "NAME" });
     await world.seconds(600);
     expect(await ask(20)).toMatchObject({ error: "NAME" });
   });
@@ -738,13 +748,16 @@ describe("a restart or a second server", () => {
     liveKit.leave("room-1", id);
     liveKit.leave("room-1", ola);
     await world.seconds(400);
+    // The "no" was for that call.
+    expect(await state(waiting.key)).toMatchObject({ state: "LEFT" });
+    expect(await state(key)).toMatchObject({ state: "LEFT" });
+    // For a day it looks whether somebody opened the old room again.
+    vi.setSystemTime(Date.now() + 86_400_000);
+    await world.seconds(40);
     const [asked, sql] = [liveKit.asked.length, world.counts.sql];
     await world.seconds(3000);
     expect(liveKit.asked).toHaveLength(asked);
     expect(world.counts.sql).toBe(sql);
-    // The "no" was for that call.
-    expect(await state(waiting.key)).toMatchObject({ state: "LEFT" });
-    expect(await state(key)).toMatchObject({ state: "LEFT" });
   });
 });
 
@@ -959,14 +972,17 @@ describe("hands", () => {
 describe("news for the guests in a call", () => {
   it("goes to them alone, and not to who made it", async () => {
     await say("Nobody to tell");
+    await world.settled();
     expect(liveKit.told).toEqual([]);
     const anna = await letIn("Anna");
     const ben = await letIn("Ben");
     await knock("Cleo");
     await say("Welcome");
+    await world.settled();
     expect(liveKit.told).toEqual([[anna.id, ben.id]]);
     await world.seconds(2);
     await write(anna.key, "Hello");
+    await world.settled();
     expect(liveKit.told.slice(1)).toEqual([[ben.id]]);
   });
 
@@ -974,10 +990,11 @@ describe("news for the guests in a call", () => {
     const { key, id } = await letIn();
     for (let at = 0; at < 8; at += 1) await say(`Line ${at}`);
     await write(key, "Hello");
+    await world.settled();
     expect(liveKit.told).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(1000);
+    await world.seconds(1);
     expect(liveKit.told).toEqual([[id], [id]]);
-    await vi.advanceTimersByTimeAsync(5000);
+    await world.seconds(5);
     expect(liveKit.told).toHaveLength(2);
   });
 
@@ -1080,38 +1097,126 @@ describe("what it costs", () => {
     });
     // Every second time, one answer about the meeting for all ten.
     expect({ reads, asked }).toEqual({ reads: 20, asked: 10 });
-    // One row for each question, and a note of it every 6 seconds.
-    expect(sql).toBe(200 + 100);
+    // One row for each question, and a note of it every 6 seconds. And what
+    // LiveKit calls the room, each time it is asked.
+    expect(sql).toBe(200 + 100 + 10);
   });
 
   it("a guest in the call, their pass, and leaving", async () => {
     const { key } = await letIn();
     expect(await count(() => state(key))).toEqual({
-      ...{ reads: 2, sql: 3, liveKit: 1 },
-    });
-    expect(await count(() => write(key, "Hello"))).toEqual({
       ...{ reads: 2, sql: 4, liveKit: 1 },
     });
+    expect(await count(() => write(key, "Hello"))).toEqual({
+      ...{ reads: 2, sql: 5, liveKit: 1 },
+    });
     expect(await count(() => pass(key))).toEqual({
-      ...{ reads: 2, sql: 2, liveKit: 1 },
+      ...{ reads: 2, sql: 3, liveKit: 1 },
     });
     expect(await count(() => world.ask("leave", { key }))).toEqual({
-      ...{ reads: 0, sql: 2, liveKit: 1 },
+      ...{ reads: 0, sql: 3, liveKit: 1 },
     });
+  });
+
+  it("ten guests who ask at the same moment", async () => {
+    const keys: string[] = [];
+    for (let at = 0; at < 10; at += 1) keys.push((await letIn(`G ${at}`)).key);
+    await world.seconds(1);
+    const { reads, liveKit: asked } = await count(() =>
+      Promise.all(keys.map(state)),
+    );
+    expect({ reads, asked }).toEqual({ reads: 2, asked: 1 });
   });
 
   it("one check of a call with ten guests", async () => {
     for (let at = 0; at < 10; at += 1) await letIn(`Guest ${at}`);
     await world.seconds(20);
     expect(await count(() => world.seconds(20))).toEqual({
-      ...{ reads: 2, sql: 3, liveKit: 1 },
+      ...{ reads: 2, sql: 4, liveKit: 1 },
     });
   });
 
-  it("a look by a member: two short lists, and one of who waits", async () => {
+  it("a member's look at a room: three short lists more, and one of who waits", async () => {
     const look = () => world.call("calendarRoom", ADA, room);
-    expect(await count(look)).toMatchObject({ reads: 1, sql: 2 });
+    expect(await count(look)).toMatchObject({ reads: 1, sql: 3 });
     await knock();
-    expect(await count(look)).toMatchObject({ reads: 2, sql: 3 });
+    expect(await count(look)).toMatchObject({ reads: 2, sql: 4 });
+  });
+});
+
+describe("two at once, and a second server", () => {
+  it("120 questions a minute for each visit", async () => {
+    const { key } = await letIn("Anna");
+    const ben = await letIn("Ben");
+    for (let at = 0; at < 120; at += 1)
+      expect(await state(key)).toMatchObject({ status: 200, state: "IN" });
+    expect(await state(key)).toMatchObject({ status: 429, error: "TOO_FAST" });
+    expect(await state(ben.key)).toMatchObject({ status: 200 });
+    // A page that is told to slow down is there all the same.
+    await world.seconds(61);
+    expect(await state(key)).toMatchObject({ status: 200, state: "IN" });
+  });
+
+  it("nobody hears for a second what was true before they were removed", async () => {
+    const anna = await letIn("Anna");
+    const ben = await letIn("Ben");
+    await Promise.all([state(anna.key), state(ben.key)]);
+    await remove(anna.id);
+    expect(await state(anna.key)).toEqual({ status: 200, state: "REMOVED" });
+    expect(JSON.stringify(await state(ben.key))).not.toContain(anna.id);
+  });
+
+  it.each([true, false])(
+    "the second of two who answer hears what is true now (first: %s)",
+    async (first) => {
+      await knock("Ben");
+      const [{ id }] = await guests();
+      await world.comeIn(liveKit, MEL);
+      const [one, other] = await Promise.allSettled(
+        [first, !first].map((letIn, at) =>
+          world.call("calendarAnswerGuest", [OLA, MEL][at], {
+            ...{ ...room, guestId: id, letIn },
+          }),
+        ),
+      );
+      const [now] = await guests();
+      const lost = [one, other].filter(({ status }) => status === "rejected");
+      expect(lost).toHaveLength(1);
+      expect(String((lost[0] as PromiseRejectedResult).reason)).toContain(
+        now ? "Ben is in already" : "Somebody else has just refused Ben",
+      );
+    },
+  );
+
+  it("a page that loads again at once is heard by the other server", async () => {
+    const { key } = await letIn();
+    await state(key);
+    await world.ask("leave", { key, closing: true });
+    const back = world.another();
+    await world.seconds(1);
+    expect(await state(key)).toMatchObject({ state: "IN" });
+    back();
+    await world.seconds(30);
+    expect(await state(key)).toMatchObject({ state: "IN" });
+  });
+
+  it("a start without the database is made up for", async () => {
+    const { id } = await letIn();
+    await world.restart();
+    const { deps } = world.server()["team"] as unknown as {
+      deps: { db: () => Promise<unknown> };
+    };
+    const away = vi
+      .spyOn(deps, "db")
+      .mockRejectedValue(new Error("The database is away"));
+    await world.start();
+    await world.seconds(40);
+    away.mockRestore();
+    const db = await world.tables();
+    await db.updateTable("guest_visits").set({ state: "REMOVED" }).execute();
+    await world.seconds(20);
+    expect(inside()).toContain(id);
+    await world.seconds(40);
+    expect(inside()).not.toContain(id);
   });
 });

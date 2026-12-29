@@ -31,6 +31,7 @@ import {
 import { offerAssistant } from "./assistant.js";
 import { publish, subscribe } from "./bus.js";
 import { CallKeeper, type Gone, type Verdict } from "./call-keeper.js";
+import { CallRooms } from "./call-rooms.js";
 import type { CalendarBusEvent, CalendarBusKind } from "./bus.js";
 import {
   giveAccess,
@@ -55,13 +56,10 @@ import {
 import { Team, type Meeting } from "./guests/team.js";
 import {
   callId,
-  endCall,
-  identitiesInCall,
   isCallId,
   isPerson,
   liveKitConfig,
   removeFromCall,
-  removePersonFromCall,
   signLiveKitToken,
 } from "./livekit.js";
 import {
@@ -323,8 +321,18 @@ export class CalendarApiSubgraph extends Subgraph {
 
   private get calls(): CallKeeper {
     return (this.callKeeper ??= new CallKeeper(
+      this.callRooms,
       (roomId, identities, gone) => this.judge(roomId, identities, gone),
       PASS_SECONDS * 1000,
+    ));
+  }
+
+  private callRoomsMade?: CallRooms;
+
+  private get callRooms(): CallRooms {
+    return (this.callRoomsMade ??= new CallRooms(
+      () => this.guestsDeps.db(),
+      () => this.calls.watchOld(),
     ));
   }
 
@@ -354,7 +362,9 @@ export class CalendarApiSubgraph extends Subgraph {
         const { pathname } = new URL(this.http.baseUrl, "http://localhost");
         return `${pathname.replace(/\/$/, "")}/${GUEST_PAGE}`;
       },
-      watch: (roomId) => this.calls.watch(roomId),
+      rooms: this.callRooms,
+      watch: (roomId, isSoon) => this.calls.watch(roomId, isSoon),
+      watchOld: () => this.calls.watchOld(),
     };
   }
 
@@ -381,7 +391,16 @@ export class CalendarApiSubgraph extends Subgraph {
       const [driveId = ""] = await this.drivesOf(read, roomId);
       const stay = identities.filter((one) => !out.includes(one));
       const guests = await this.team.check(driveId, roomId, stay, read);
-      return { ...guests, out: [...out, ...guests.out] };
+      const room = identities.length > 0 ? await read.get(roomId) : null;
+      // A host may have ended it at a server that knows no other room names.
+      const isOver =
+        MeetingRoom.utils.isDocumentOfType(room) &&
+        Boolean(room.state.global.endedAt);
+      return {
+        out: [...out, ...guests.out],
+        goOn: guests.goOn,
+        isOver: isOver || guests.isOver,
+      };
     } catch (error) {
       console.warn("[calendar-api] couldn't check a call's guests", error);
       return { out, goOn: true };
@@ -1549,7 +1568,7 @@ export class CalendarApiSubgraph extends Subgraph {
             request,
             args,
           );
-          const identities = await identitiesInCall(roomId);
+          const identities = await subgraph.callRooms.identities(roomId);
           // After a restart, this is how a running call is found again.
           if (identities && identities.length > 0) subgraph.calls.watch(roomId);
           return subgraph.roomFor(request, caller, roomId, room, identities);
@@ -1658,9 +1677,7 @@ export class CalendarApiSubgraph extends Subgraph {
           const person = subgraph.personIn(loaded, args.participantId);
           if (!person) {
             // The room has forgotten them, and LiveKit may still have them.
-            await (isCallId(args.participantId)
-              ? removeFromCall(loaded.roomId, args.participantId)
-              : removePersonFromCall(loaded.roomId, args.participantId));
+            await subgraph.callRooms.remove(roomId, args.participantId);
             return subgraph.roomFor(request, actor, roomId, room);
           }
           try {
@@ -1668,7 +1685,7 @@ export class CalendarApiSubgraph extends Subgraph {
               MeetingRoom.actions.leaveRoom({ id: person }),
             ]);
           } finally {
-            await removePersonFromCall(loaded.roomId, person);
+            await subgraph.callRooms.remove(roomId, person);
           }
         },
       }),
@@ -1685,7 +1702,11 @@ export class CalendarApiSubgraph extends Subgraph {
           await subgraph.team.end(loaded.roomId).catch((error: unknown) => {
             console.warn("[calendar-api] couldn't send guests away", error);
           });
-          await endCall(loaded.roomId);
+          await subgraph.callRooms
+            .end(loaded.roomId)
+            .catch((error: unknown) => {
+              console.warn("[calendar-api] a call could not be closed", error);
+            });
           return { ...updated, guests: [] };
         },
       }),
@@ -1775,7 +1796,7 @@ export class CalendarApiSubgraph extends Subgraph {
           if (!member)
             throw notAMember("Only members of the calendar let guests in.");
           const { id } = subgraph.participantOf(loaded);
-          const identities = await identitiesInCall(roomId);
+          const identities = await subgraph.callRooms.identities(roomId);
           if (!identities?.some((one) => isPerson(one, roomId, id)))
             throw notInRoom();
           if (args.letIn && identities.some(isWallet))
@@ -1876,10 +1897,11 @@ export class CalendarApiSubgraph extends Subgraph {
           const { roomId } = loaded;
           const participant = subgraph.participantOf(loaded);
           const canTalk = participant.canVideo || participant.canScreen;
+          const name = await subgraph.team.enter(roomId);
           subgraph.calls.watch(roomId);
           // Somebody whose call began with 1.0.9 is in it by their address, and
           // LiveKit would take this pass for another person's.
-          void removeFromCall(roomId, participant.id);
+          void removeFromCall(name, participant.id);
           return {
             url,
             token: signLiveKitToken({
@@ -1888,7 +1910,7 @@ export class CalendarApiSubgraph extends Subgraph {
               identity: callId(roomId, participant.id),
               // LiveKit tells it to guests, too.
               name: memberName(participant.name),
-              room: roomId,
+              room: name,
               canPublish: canTalk,
               expiresInSeconds: PASS_SECONDS,
             }),

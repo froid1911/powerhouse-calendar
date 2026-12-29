@@ -92,22 +92,51 @@ export const MUTATIONS = [...compiled.bindings.values()].flatMap((one) =>
   one.kind === "mutation" && "fieldName" in one ? [one.fieldName] : [],
 );
 
-/** Knows who is in which room and answers the four calls that we make. */
+/** So long a pass of LiveKit is good after it was last renewed. */
+const PASS_LIVES = 600_000;
+
+/** Knows who is in which room and answers the five calls that we make. */
 export function standInLiveKit() {
   const rooms = new Map<string, Set<string>>();
   const asked: string[] = [];
   /** Whom each message to guests went to. */
   const told: string[][] = [];
-  const state = { isAway: false };
+  /** Until when each may not come in with a pass from before, or null. */
+  const removed: Array<{
+    room: string;
+    identity: string;
+    until: number | null;
+  }> = [];
+  const state = { isAway: false, revokes: false };
+  /** Pages of their own making, by the only room that they have a pass for. */
+  const stubborn = new Map<string, { room: string; until: number }>();
+  const enter = (room: string, ...identities: string[]) => {
+    rooms.set(room, new Set([...(rooms.get(room) ?? []), ...identities]));
+  };
+  /** LiveKit renewed their pass a moment ago, so they are back in a second. */
+  const comesBack = (room: string, identity: string, revoked = 0) => {
+    const page = stubborn.get(identity);
+    if (page?.room !== room) return;
+    const now = Date.now();
+    page.until = state.revokes && revoked * 1000 > now ? 0 : now + PASS_LIVES;
+    setTimeout(() => {
+      if (stubborn.get(identity)?.room === room && Date.now() < page.until)
+        enter(room, identity);
+    }, 1000);
+  };
   vi.stubEnv("LIVEKIT_URL", "wss://meet.test");
   vi.stubEnv("LIVEKIT_API_KEY", "key");
   vi.stubEnv("LIVEKIT_API_SECRET", "secret");
   vi.stubGlobal("fetch", async (url: string, init: { body: string }) => {
     if (state.isAway) throw new Error("no way there");
     const method = url.split("livekit.RoomService/")[1];
-    const { room, identity, ...message } = JSON.parse(init.body) as {
+    const { room, identity, names, revoke_token_ts, ...message } = JSON.parse(
+      init.body,
+    ) as {
       room: string;
       identity?: string;
+      names?: string[];
+      revoke_token_ts?: string;
       topic?: string;
       destination_identities?: string[];
     };
@@ -122,8 +151,17 @@ export function standInLiveKit() {
         told.push(message.destination_identities ?? []);
       return Response.json({});
     }
-    const found =
-      method === "DeleteRoom" ? rooms.delete(room) : people?.delete(identity!);
+    if (method === "ListRooms")
+      return Response.json({
+        rooms: [...rooms.keys()]
+          .filter((name) => names?.includes(name))
+          .map((name) => ({ name })),
+      });
+    const until = revoke_token_ts ? Number(revoke_token_ts) : null;
+    if (identity) removed.push({ room, identity, until });
+    const gone = identity ? [identity] : [...(people ?? [])];
+    const found = identity ? people?.delete(identity) : rooms.delete(room);
+    for (const one of gone) comesBack(room, one, until ?? 0);
     return found
       ? Response.json({})
       : new Response("not found", { status: 404 });
@@ -132,12 +170,16 @@ export function standInLiveKit() {
     asked,
     told,
     state,
-    enter: (room: string, ...identities: string[]) => {
-      rooms.set(room, new Set([...(rooms.get(room) ?? []), ...identities]));
+    removed,
+    enter,
+    /** From now on this one is back a second after they were put out. */
+    clings: (room: string, identity: string) => {
+      stubborn.set(identity, { room, until: Date.now() + PASS_LIVES });
     },
     leave: (room: string, identity: string) =>
       rooms.get(room)?.delete(identity),
     inside: (room: string) => [...(rooms.get(room) ?? [])],
+    rooms: () => [...rooms.keys()],
   };
 }
 
@@ -357,8 +399,8 @@ export function setUpWorld(members: Level = "WRITE") {
       caller,
       { roomId },
     );
-    const { sub } = passOf(token);
-    liveKit.enter(roomId, sub);
+    const { sub, video } = passOf(token);
+    liveKit.enter(String(video.room), sub);
     return sub;
   };
   /** Asks one of the guests' addresses, as the internet does. */
@@ -410,6 +452,17 @@ export function setUpWorld(members: Level = "WRITE") {
     );
     return path.split("#")[1];
   };
+  /** With a pass, if they get one. Says into which room it lets them. */
+  const goIn = async (
+    liveKit: ReturnType<typeof standInLiveKit>,
+    key: string,
+  ) => {
+    const { token } = await ask("pass", { key });
+    if (!token) return null;
+    const { sub, video } = passOf(token);
+    liveKit.enter(String(video.room), sub);
+    return { id: sub, room: String(video.room) };
+  };
   /** Up to being connected, let in by `by`, who is in the call. */
   const letIn = async (
     liveKit: ReturnType<typeof standInLiveKit>,
@@ -424,10 +477,8 @@ export function setUpWorld(members: Level = "WRITE") {
     await call("calendarAnswerGuest", by, {
       ...{ roomId, guestId: guest.id, letIn: true },
     });
-    const { token = "" } = await ask("pass", { key });
-    const { sub } = passOf(token);
-    liveKit.enter(roomId, sub);
-    return { key, id: sub };
+    const inside = await goIn(liveKit, key);
+    return { key, id: inside?.id ?? "" };
   };
   return {
     call,
@@ -435,6 +486,10 @@ export function setUpWorld(members: Level = "WRITE") {
     ask,
     makeLink,
     letIn,
+    goIn,
+    /** What LiveKit calls the room of this meeting now. */
+    roomName: async (roomId = "room-1") =>
+      (await world.subgraph["callRooms"].now(roomId)).name,
     settled,
     seconds,
     tables,
@@ -470,9 +525,16 @@ export function setUpWorld(members: Level = "WRITE") {
         ? calendar.state.global.members.map(({ id }) => id)
         : [];
     },
-    /** A second server on the same database, which answers from now on. */
+    /**
+     * A second server on the same database, which answers from now on. The
+     * first one goes on with what it began. Gives a way back to it.
+     */
     another: () => {
+      const first = world.subgraph;
       world.subgraph = newServer();
+      return () => {
+        world.subgraph = first;
+      };
     },
     /** The package is updated: a new subgraph, and nothing it remembered. */
     restart: async () => {

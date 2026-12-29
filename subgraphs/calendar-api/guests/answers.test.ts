@@ -469,6 +469,8 @@ describe("the team", () => {
 
   it("whoever may edit the event removes one, and only of it", async () => {
     await answer();
+    // The oldest stands first.
+    await world.seconds(1);
     const { key } = await answer({ name: "Ben" });
     const [anna, ben] = await listed();
     plan({ id: "evt-2", roomId: "room-2", createdBy: ADA });

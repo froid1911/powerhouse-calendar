@@ -3,7 +3,7 @@
  * have no line to the server of their own. At most one message a second for
  * each room, and the last change is never left out.
  */
-import { sendNews } from "../livekit.js";
+import type { CallRooms } from "../call-rooms.js";
 
 const PAUSE = 1000;
 
@@ -14,6 +14,8 @@ export class News {
     { timer: ReturnType<typeof setTimeout>; next: Set<string> }
   >();
 
+  constructor(private readonly calls: Pick<CallRooms, "tell">) {}
+
   tell(roomId: string, guests: readonly string[]): void {
     const told = this.rooms.get(roomId);
     if (told) {
@@ -22,7 +24,7 @@ export class News {
       return;
     }
     if (guests.length === 0) return;
-    void sendNews(roomId, guests);
+    void this.calls.tell(roomId, guests);
     const timer = setTimeout(() => {
       const next = this.rooms.get(roomId)?.next ?? [];
       this.rooms.delete(roomId);

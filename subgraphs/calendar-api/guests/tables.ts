@@ -5,6 +5,7 @@
  */
 import type { IRelationalDb } from "@powerhousedao/shared/processors";
 import { sql } from "kysely";
+import { createCallRooms, type CallRoomsDB } from "../call-rooms.js";
 
 export const GUESTS_NAMESPACE = "calendar-guests";
 
@@ -71,7 +72,7 @@ export type GuestAnswer = {
   visit_id: string | null;
 };
 
-export type GuestsDB = {
+export type GuestsDB = CallRoomsDB & {
   guest_links: GuestLink;
   guest_visits: GuestVisit;
   guest_chat: GuestChatLine;
@@ -183,6 +184,7 @@ async function create(db: Db): Promise<void> {
     .on("guest_answers")
     .column("visit_id")
     .execute();
+  await createCallRooms(db);
 }
 
 /** PostgreSQL refuses one of two servers that create the same table at once. */

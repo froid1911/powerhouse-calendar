@@ -53,11 +53,13 @@ Calls need a [LiveKit](https://docs.livekit.io) server, your own or LiveKit Clou
 
 Switchboard signs a pass for each person who joins, valid for five minutes. Without LiveKit, the calendar works and **Meet now** is off.
 
+LiveKit renews the pass of everybody in a call and takes none back. So when somebody who was put out comes back with an old pass, the meeting gets a new LiveKit room and the old one is closed: a guest who was removed or whose link was stopped, or a member who lost their access. The others move over by themselves within a few seconds, with microphone and camera as they were. Whoever shared a screen has to share it again. A call that guests had passes for never uses its room again after it ends. Old rooms are closed again whenever somebody opens them, for a day. A member whom a host only takes out of the call may join again.
+
 For development, copy `.env.example` to `.env` and run `bun run livekit`, which starts LiveKit in Docker with the keys of that file.
 
 ## The guests' page
 
-Somebody without an account joins one meeting with a link: they type a name, ask, and a member in the call lets them in. Then they have sound, picture, their screen, messages and a raised hand. Two minutes after the last member left, the call ends for them. Their names and messages are deleted after 7 days. Switchboard serves the page at `/api/<package>/call`. Its files come from the package registry that Switchboard installs from (`PH_REGISTRY_URL`, or `packageRegistryUrl` in `powerhouse.config.json`), in the version that is installed. The page may load only this version's files and reach only this Switchboard, the registry and the LiveKit server.
+Somebody without an account joins one meeting with a link: they type a name, ask, and a member in the call lets them in. Then they have sound, picture, their screen, messages and a raised hand. Two minutes after the last member left, the call ends for them. Their names and messages are deleted after 7 days, and their own browser forgets the name 7 days after they last asked with it. Switchboard serves the page at `/api/<package>/call`. Its files come from the package registry that Switchboard installs from (`PH_REGISTRY_URL`, or `packageRegistryUrl` in `powerhouse.config.json`), in the version that is installed. The page may load only this version's files and reach only this Switchboard, the registry and the LiveKit server.
 
 Until 30 minutes before the meeting the page is an invitation. It asks for no camera and no microphone.
 

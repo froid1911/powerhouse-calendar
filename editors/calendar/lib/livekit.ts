@@ -5,7 +5,7 @@
 import type * as LiveKit from "livekit-client";
 import type { Participant, Room, VideoTrack } from "livekit-client";
 import { isGuest, NEWS_TOPIC, withoutMark } from "../../../lib/call-guests.js";
-import { CallCancelled, keepTrying } from "./connect.js";
+import { CallCancelled, keepTrying, sleep } from "./connect.js";
 
 import { roomMedia, speakers, type MicReport } from "./call/room-media.js";
 import type { Medium, Watch } from "./call/call-watch.js";
@@ -35,6 +35,8 @@ export type CallState = {
   status: "idle" | "connecting" | "connected" | "reconnecting";
   /** What is said while another try follows, or null. */
   waiting: string | null;
+  /** The room was closed, and the server is asked whether there is another. */
+  moving: boolean;
   roomId: string | null;
   title: string;
   people: Person[];
@@ -64,10 +66,17 @@ export type CallState = {
 export const REACTIONS = ["👍", "❤️", "👏", "😂", "😮", "🎉"] as const;
 const REACTION_TOPIC = "calendar-reaction";
 const REACTION_MS = 4000;
+/** More in a second from one sender are not looked at. */
+const MOST_REACTIONS = 5;
+
+/** How long each try for a new room waits. A call that settled has all again. */
+const MOVES = [500, 1500, 4000, 8000];
+const SETTLED_MS = 60_000;
 
 const IDLE: CallState = {
   status: "idle",
   waiting: null,
+  moving: false,
   roomId: null,
   title: "",
   people: [],
@@ -205,6 +214,8 @@ export type JoinOptions = {
   onPageClose: () => void;
   /** The server says that something changed. Only guests are told this way. */
   onNews?: () => void;
+  /** Whether the server refused the pass for good: the call is over. */
+  isOver?: (error: unknown) => boolean;
 };
 
 let pageClosed: (() => void) | null = null;
@@ -228,12 +239,22 @@ export async function connectCall(options: JoinOptions): Promise<void> {
   pageClosed = options.onPageClose;
   window.addEventListener("pagehide", onPageHide);
   const watches: Record<Medium, Watch> = { microphone: {}, camera: {} };
+  /** Tries for a new room in a row, and since when the call is connected. */
+  let moves = 0;
+  let since = 0;
+  /** The last try had a pass: what failed after it is not the server. */
+  let hasPass = false;
   async function connect() {
     const livekit = await loadLiveKit();
     await keepTrying(
-      options.pass,
+      async () => {
+        hasPass = false;
+        const pass = await options.pass();
+        hasPass = true;
+        return pass;
+      },
       (pass, open) =>
-        openRoom(livekit, pass, open, options, left, watches, reconnect),
+        openRoom(livekit, pass, open, options, left, watches, reconnect, move),
       {
         left,
         waiting: (waiting) => set({ waiting }),
@@ -241,7 +262,8 @@ export async function connectCall(options: JoinOptions): Promise<void> {
       },
     );
     if (left.aborted || !room) throw new CallCancelled();
-    set({ status: "connected", waiting: null });
+    since = Date.now();
+    set({ status: "connected", waiting: null, moving: false });
     refresh();
     await media?.start();
   }
@@ -278,6 +300,49 @@ export async function connectCall(options: JoinOptions): Promise<void> {
         });
     }
   }
+  /**
+   * The room was closed. That ends the call, or somebody was put out of it and
+   * the others go on in a new room. Only the server knows which, so it is asked
+   * for a pass once more. An older server closes a room only at the end.
+   */
+  async function move(wasSharing: boolean) {
+    drop();
+    if (Date.now() - since >= SETTLED_MS) moves = 0;
+    set({
+      status: "reconnecting",
+      moving: true,
+      waiting: null,
+      people: [],
+      mic: null,
+      notice: null,
+      screenOn: false,
+      routes: [],
+      route: null,
+      micHeld: false,
+      // No browser shares a screen again without being asked.
+      ...(wasSharing && {
+        error: "The call moved to a new room. Share your screen again.",
+      }),
+    });
+    let end: CallEnd = "ended";
+    while (moves < MOVES.length) {
+      await sleep(MOVES[moves++], left);
+      if (left.aborted) return;
+      try {
+        return await connect();
+      } catch (error) {
+        if (left.aborted) return;
+        await drop()
+          ?.disconnect()
+          .catch(() => undefined);
+        if (left.aborted) return;
+        const isOver = options.isOver?.(error) ?? false;
+        end = isOver ? "ended" : "lost";
+        if (isOver || hasPass) break;
+      }
+    }
+    set({ ...IDLE, roomId: options.roomId, title: options.title, end });
+  }
   try {
     await connect();
   } catch (error) {
@@ -300,6 +365,7 @@ async function openRoom(
   left: AbortSignal,
   watches: Record<Medium, Watch>,
   reconnect: () => void,
+  move: (wasSharing: boolean) => void,
 ): Promise<void> {
   const { DisconnectReason, Room: LiveKitRoom, RoomEvent, Track } = livekit;
   const devices = await speakers.list().catch(() => []);
@@ -327,6 +393,10 @@ async function openRoom(
   );
   media = tracks;
   let opened = false;
+  /** LiveKit takes the screen away a moment before it says why. */
+  let wasSharing = false;
+  /** When each sender sent their last reactions. */
+  const lately = new Map<string, number[]>();
   room = joined;
   /** A room that failed or was left has nothing more to say. */
   const isCall = () => room === joined && opened;
@@ -337,7 +407,6 @@ async function openRoom(
     RoomEvent.TrackMuted,
     RoomEvent.TrackUnmuted,
     RoomEvent.LocalTrackPublished,
-    RoomEvent.LocalTrackUnpublished,
     RoomEvent.ActiveSpeakersChanged,
     RoomEvent.ConnectionQualityChanged,
     RoomEvent.AudioPlaybackStatusChanged,
@@ -347,6 +416,16 @@ async function openRoom(
     });
   }
   joined
+    .on(RoomEvent.LocalTrackUnpublished, (pub) => {
+      if (room !== joined) return;
+      if (String(pub.source) === "screen_share") {
+        wasSharing = true;
+        queueMicrotask(() => {
+          wasSharing = false;
+        });
+      }
+      refresh();
+    })
     .on(RoomEvent.TrackPublished, (pub) => {
       if (room === joined) tracks.receive(pub);
     })
@@ -378,6 +457,11 @@ async function openRoom(
       // From the server alone. Others in the call can send it too.
       if (topic === NEWS_TOPIC && !participant) options.onNews?.();
       if (topic !== REACTION_TOPIC) return;
+      const sender = participant?.identity ?? "";
+      const now = Date.now();
+      const times = (lately.get(sender) ?? []).filter((at) => now - at < 1000);
+      if (times.length >= MOST_REACTIONS) return;
+      lately.set(sender, [...times, now]);
       const emoji = new TextDecoder().decode(payload);
       // Others send this, so only the known reactions are shown.
       if (REACTIONS.some((item) => item === emoji)) {
@@ -387,16 +471,18 @@ async function openRoom(
     .on(RoomEvent.Disconnected, (reason) => {
       // A try that fails isn't a call that ended.
       if (!isCall()) return;
+      if (
+        reason === DisconnectReason.ROOM_DELETED ||
+        reason === DisconnectReason.ROOM_CLOSED
+      )
+        return move(wasSharing);
       drop();
       const end: CallEnd =
         reason === DisconnectReason.PARTICIPANT_REMOVED
           ? "removed"
-          : reason === DisconnectReason.ROOM_DELETED ||
-              reason === DisconnectReason.ROOM_CLOSED
-            ? "ended"
-            : reason === DisconnectReason.DUPLICATE_IDENTITY
-              ? "elsewhere"
-              : "lost";
+          : reason === DisconnectReason.DUPLICATE_IDENTITY
+            ? "elsewhere"
+            : "lost";
       set({ ...IDLE, roomId: options.roomId, title: options.title, end });
     });
   try {

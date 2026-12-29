@@ -1,5 +1,6 @@
 /** Verifies document lookup counts and SSE fan-out of CalendarApiSubgraph. */
 import type { Context } from "@powerhousedao/reactor-api";
+import { createTestRelationalDb } from "@powerhousedao/shared/processors/testing";
 import { compileSubgraph, createSubgraphEntryBuilders } from "document-model";
 import type { GraphQLResolveInfo } from "graphql";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -205,6 +206,8 @@ function setupWorld({ withRoom = true }: { withRoom?: boolean } = {}) {
     canonicalId: () => id,
   });
   for (const [key, value] of Object.entries({
+    // Knows how LiveKit calls the room.
+    relationalDb: createTestRelationalDb(),
     authorizationService: {
       config: { policy: "DOCUMENT_PERMISSIONS" },
       canWrite: async () => true,

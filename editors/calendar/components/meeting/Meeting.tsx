@@ -58,6 +58,10 @@ const ENDS: Record<CallEnd | "left", string> = {
 };
 
 const ROOM_REFRESH_MS = 8000;
+/** With one of these the server says no, and not that it has trouble. */
+const REFUSED = ["NOT_IN_ROOM", "FORBIDDEN", "ROOM_NOT_FOUND"];
+const isRefused = (error: unknown) =>
+  REFUSED.includes((error as { code?: string } | null)?.code ?? "");
 /** As the document of a meeting takes them. */
 const LONGEST_MESSAGE = 2000;
 
@@ -275,6 +279,7 @@ export function Meeting({
       setRoom(joined);
       await connectCall({
         pass: () => api.voicePass(roomId),
+        isOver: isRefused,
         ...choice,
         roomId,
         title: joined.title,
@@ -522,7 +527,9 @@ export function InCall({
   };
   const status =
     call.status === "reconnecting"
-      ? "Connection lost. Reconnecting…"
+      ? call.moving
+        ? (call.waiting ?? "One moment…")
+        : "Connection lost. Reconnecting…"
       : (news ?? null);
 
   return (
