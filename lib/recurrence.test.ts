@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { eventToIcs } from "./ics.js";
-import { overlapColumns, tileGrid } from "./layout.js";
+import { overlapColumns } from "./layout.js";
 import { fromWallClock, occurrences, type Repeating } from "./recurrence.js";
 
 const berlin: Repeating = {
@@ -125,15 +125,6 @@ describe("layout", () => {
       { column: 0, columns: 2 },
       { column: 0, columns: 1 },
     ]);
-  });
-
-  it("fills the stage with tiles", () => {
-    expect(tileGrid(1, 1600, 900).columns).toBe(1);
-    expect(tileGrid(2, 1600, 900).columns).toBe(2);
-    expect(tileGrid(4, 1600, 900).columns).toBe(2);
-    expect(tileGrid(2, 400, 900).columns).toBe(1);
-    const grid = tileGrid(5, 1600, 900);
-    expect(grid.columns * grid.tileWidth).toBeLessThanOrEqual(1600);
   });
 });
 

@@ -12,7 +12,7 @@ vi.mock("../../lib/call/voice-options.js", async (importOriginal) => {
   const voiceOptions = original.createVoiceOptions(false);
   return { ...original, voiceOptions, useVoiceOptions: voiceOptions.get };
 });
-it("shows five call pages, with icon tabs on phones and stored microphone choices", () => {
+it("shows six call pages, with icon tabs on phones and stored microphone choices", () => {
   const render = () => renderToString(<CallSettings onClose={() => {}} />);
   const html = render();
   for (const name of [
@@ -20,6 +20,7 @@ it("shows five call pages, with icon tabs on phones and stored microphone choice
     "Speaker",
     "Camera",
     "Background",
+    "Layout",
     "General",
   ])
     expect(html).toContain('aria-label="' + name + '"');

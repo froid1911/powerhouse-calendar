@@ -56,6 +56,14 @@ describe("the guests' build", () => {
       );
   });
 
+  it("has the choice of a layout, with the styles that hide and still it", () => {
+    expect(main().code).toContain("Everyone the same size");
+    const css = output.find((file) => file.fileName === "guest/index.css");
+    const styles = css?.type === "asset" ? String(css.source) : "";
+    expect(styles).toContain("motion-reduce\\:transition-none\\!");
+    expect(styles).toContain("sm\\:max-md\\:hidden\\!");
+  });
+
   it("loads the big parts only when they are used", () => {
     expect(main().imports).toEqual([]);
     expect(main().code.length).toBeLessThan(700_000);

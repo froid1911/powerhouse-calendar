@@ -86,3 +86,35 @@ it("keeps older choices without opening a device on join", () => {
     denoise: false,
   });
 });
+
+describe("the layout of a call", () => {
+  it("is Auto with as many tiles as there is room for", () => {
+    const auto = { layout: "auto" };
+    expect(createVoiceOptions(false).get()).toMatchObject({
+      ...auto,
+      tiles: 16,
+    });
+    expect(createVoiceOptions(true).get()).toMatchObject({ ...auto, tiles: 6 });
+  });
+
+  it("is kept in this browser", () => {
+    const kept = storage();
+    createVoiceOptions(false, kept).set({ layout: "sidebar", tiles: 25 });
+    expect(createVoiceOptions(false, kept).get()).toMatchObject({
+      layout: "sidebar",
+      tiles: 25,
+    });
+  });
+
+  it("is the usual one where the browser has something unknown", () => {
+    for (const odd of [
+      { layout: "mosaic", tiles: 7 },
+      { layout: 3, tiles: "16" },
+      // Offered on a phone only.
+      { layout: null, tiles: 6 },
+    ])
+      expect(
+        createVoiceOptions(false, storage(JSON.stringify(odd))).get(),
+      ).toMatchObject({ layout: "auto", tiles: 16 });
+  });
+});

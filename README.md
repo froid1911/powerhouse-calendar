@@ -38,6 +38,17 @@ Install it on the Switchboard as well as in Connect: the calendar's API runs on 
 
 Open the gear in the lobby or meeting to test your microphone and speaker, choose devices and volume, or preview a camera, quality and background. General shows connection details and video options. Changes apply immediately. This browser remembers your choices and lobby switches. Mirroring affects only your view. If a background fails, the camera stays off until you try again.
 
+### Layout
+
+**Layout** in the bar of a call, or on the page of that name in its settings, arranges the pictures. Guests have it too.
+
+- **Auto** gives everyone the same size, and puts a screen that somebody else shares in front.
+- **Tiled** always gives everyone the same size, shared screens too.
+- **Spotlight** shows one large picture: the shared screen, else whoever speaks or spoke last.
+- **Sidebar** shows the same one large, with the others beside or below.
+
+**Tiles at most** counts for Auto and Tiled. More people are on further pages. Whoever speaks or raises a hand without being on the screen is named above the pictures. People without video have a tile with their name. A pinned tile goes before the layout until you unpin it or choose a layout. This browser keeps the choice, but not the pin. Pictures that are not shown are not received.
+
 The microphone ring shows outgoing sound. Phones use echo guard and computers suppress background noise by default. Every two seconds and when you return, Calendar checks capture and sending. It can restart a device, send again or reconnect. After more than 90 seconds without a check, the microphone and camera stay off. If permission was blocked, allow it in the browser and choose **Try again**.
 
 ## Set up video calls

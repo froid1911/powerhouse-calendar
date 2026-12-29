@@ -33,6 +33,7 @@ import {
 import { callMedia, getCall, subscribeCall } from "../../lib/livekit.js";
 import { Icon } from "../icons.js";
 import { Button, Field, Dialog, Select } from "../ui.js";
+import { LayoutChoice } from "./CallLayout.js";
 import { Toggle } from "./Toggle.js";
 import { Video } from "./VideoTile.js";
 import type { LocalVideoTrack } from "livekit-client";
@@ -652,6 +653,7 @@ const tabs = [
   ["Speaker", "speaker"],
   ["Camera", "video"],
   ["Background", "image"],
+  ["Layout", "layout"],
   ["General", "settings"],
 ] as const;
 type Page = (typeof tabs)[number][0];
@@ -674,9 +676,12 @@ export function useDevices() {
 }
 export function CallSettings({
   onClose,
+  onLayout,
   lobby,
 }: {
   onClose: () => void;
+  /** A layout was chosen. */
+  onLayout?: () => void;
   lobby?: LobbyPreview;
 }) {
   const [page, choose] = useState<Page>("Microphone");
@@ -722,7 +727,7 @@ export function CallSettings({
                   ?.querySelectorAll("button")
                   [i].focus();
               }}
-              className={`flex min-h-11 min-w-0 items-center gap-2 rounded-md px-2 text-sm font-medium max-md:flex-1! max-md:justify-center! ${page === name ? "bg-(--cal-soft) text-(--cal-ink)" : "text-(--cal-dim) hover:bg-(--cal-hover)!"}`}
+              className={`flex min-h-11 min-w-0! items-center gap-2 rounded-md px-2 text-sm font-medium max-md:flex-1! max-md:justify-center! ${page === name ? "bg-(--cal-soft) text-(--cal-ink)" : "text-(--cal-dim) hover:bg-(--cal-hover)!"}`}
             >
               <Icon name={icon} className="text-lg" />
               <span className="max-md:hidden!">{name}</span>
@@ -745,6 +750,7 @@ export function CallSettings({
           )}
           {page === "Camera" && <Camera {...props} />}
           {page === "Background" && <Backgrounds />}
+          {page === "Layout" && <LayoutChoice onChoose={onLayout} />}
           {page === "General" && <General />}
         </div>
       </div>
