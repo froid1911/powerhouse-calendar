@@ -58,6 +58,18 @@ const sharedNoise = {
   },
 };
 
+/** The picture that chats show of a link, under the name that the page gives. */
+const previewPicture = {
+  name: "calendar:preview-picture",
+  generateBundle() {
+    this.emitFile({
+      type: "asset",
+      fileName: "guest/preview.png",
+      source: readFileSync(here("./editors/guest/preview.png")),
+    });
+  },
+};
+
 /** The page needs the package's name and version, not the list of its parts. */
 const ownName = {
   name: "calendar:own-name",
@@ -79,7 +91,7 @@ export default defineConfig({
   publicDir: false,
   logLevel: "warn",
   resolve: { tsconfigPaths: false },
-  plugins: [ownName, sharedNoise, membersOnly, tailwindcss()],
+  plugins: [ownName, sharedNoise, membersOnly, previewPicture, tailwindcss()],
   build: {
     outDir: BROWSER,
     emptyOutDir: false,

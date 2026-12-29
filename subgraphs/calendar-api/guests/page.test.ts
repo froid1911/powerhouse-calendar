@@ -94,18 +94,60 @@ it("reaches a call server without TLS, and the regions of LiveKit Cloud", async 
   );
 });
 
-it("is the same for everybody, and open to all", async () => {
-  type Page = () => Response;
+/** The page as the server gives it for an address. */
+const route = (previewed: Parameters<typeof openPage>[1]) => {
+  type Page = (request: Request) => Promise<Response>;
   const opened: Array<{ path: string; options: object; page: Page }> = [];
-  openPage({
-    get: (path: string, options: object, page: Page) => {
-      opened.push({ path, options, page });
-    },
-  } as never);
+  openPage(
+    {
+      get: (path: string, options: object, page: Page) => {
+        opened.push({ path, options, page });
+      },
+    } as never,
+    previewed,
+  );
   const [{ path, options, page }] = opened;
+  const at = async (search: string) =>
+    (await page(new Request(`https://sb.test/api/x/call${search}`))).text();
+  return { path, options, at };
+};
+const says = (html: string, name: string) =>
+  new RegExp(`<meta (?:name|property)="${name}" content="([^"]*)">`).exec(
+    html,
+  )?.[1];
+
+it("is open to all, and says nothing of a meeting it isn't asked about", async () => {
+  const { path, options, at } = route((id) =>
+    Promise.resolve(id ? { title: "Secret", isPlanned: true } : null),
+  );
   expect({ path, options }).toEqual({
     path: "call",
     options: { auth: "public", body: "none" },
   });
-  expect(await page().text()).toBe(await page().text());
+  const html = await at("");
+  expect(html).toBe(await at("?n=1"));
+  expect(html).not.toContain("Secret");
+  expect(says(html, "og:title")).toBe("Join the call");
+  expect(says(html, "og:image")).toBe(
+    `https://registry.test/-/cdn/${NAME}@${pkg.version}/browser/guest/preview.png`,
+  );
+});
+
+it("names the meeting for a preview, and nothing in the name can do harm", async () => {
+  const { at } = route((id) =>
+    Promise.resolve({ title: `"><script>${id}</script>'&`, isPlanned: true }),
+  );
+  const html = await at("?m=AAAA");
+  expect(html).not.toContain("<script>AAAA");
+  expect(says(html, "og:title")).toBe(
+    "&#34;&#62;&#60;script&#62;AAAA&#60;/script&#62;&#39;&#38;",
+  );
+  expect(says(html, "og:description")).toContain(
+    "You're invited".replace("'", "&#39;"),
+  );
+});
+
+it("comes also when its meeting can't be found out", async () => {
+  const { at } = route(() => Promise.reject(new Error("no database")));
+  expect(says(await at("?m=AAAA"), "og:title")).toBe("Join the call");
 });

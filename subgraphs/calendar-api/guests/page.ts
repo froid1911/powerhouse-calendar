@@ -1,6 +1,7 @@
 /**
- * The guests' page: the same few lines for everybody, with nothing in them
- * about a meeting. What runs in it is this package's own build for guests,
+ * The guests' page: the same few lines for everybody. All they hold about a
+ * meeting is its name, for the preview that a chat shows of the link, and only
+ * where the address says which meeting it is. What runs in it is this package's own build for guests,
  * `editors/guest`, which the registry serves. A Switchboard that installed the
  * package from there has only its server files.
  */
@@ -9,6 +10,7 @@ import { readFileSync } from "node:fs";
 import type { ScopedRouteHandle, Subgraph } from "@powerhousedao/reactor-api";
 import pkg from "../../../package.json" with { type: "json" };
 import { liveKitConfig } from "../livekit.js";
+import type { SharedMeeting } from "./door.js";
 import { GUEST_PAGE } from "./routes.js";
 
 const REGISTRY = "https://registry.vetra.io";
@@ -78,14 +80,44 @@ const ICON = `data:image/svg+xml,${encodeURIComponent(
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#1857c4"/><path d="M5 8h9v8H5zM14 11l5-2.500v7L14 13" fill="none" stroke="#fff" stroke-width="1.800" stroke-linejoin="round"/></svg>`,
 )}`;
 
-const html = (base: string) => `<!doctype html>
+const WITHOUT_ACCOUNT = "You need no account.";
+
+const safe = (text: string) =>
+  text.replace(/[&<>"']/g, (sign) => `&#${sign.charCodeAt(0)};`);
+
+/** The name, a few words and the picture that chats show of a link. */
+function previewOf(base: string, meeting: SharedMeeting | null): string {
+  const title = meeting?.title || "Join the call";
+  const words = meeting?.isPlanned
+    ? "You're invited. Open the link to see when it is, to answer or to join."
+    : "Type your name and ask to join.";
+  return Object.entries({
+    "og:type": "website",
+    "og:site_name": "Calendar",
+    "og:title": title,
+    "og:description": `${words} ${WITHOUT_ACCOUNT}`,
+    "og:image": `${base}preview.png`,
+    "og:image:width": "1200",
+    "og:image:height": "630",
+    "og:image:alt": "A calendar page and a camera",
+    "twitter:card": "summary_large_image",
+  })
+    .map(
+      ([name, says]) =>
+        `<meta ${name.startsWith("og:") ? "property" : "name"}="${name}" content="${safe(says)}">`,
+    )
+    .join("\n");
+}
+
+const html = (base: string, meeting: SharedMeeting | null) => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <meta name="color-scheme" content="light dark">
 <title>Join the call</title>
-<meta name="description" content="Type your name and ask to join. You need no account.">
+<meta name="description" content="Type your name and ask to join. ${WITHOUT_ACCOUNT}">
+${previewOf(base, meeting)}
 <link rel="icon" href="${ICON}">
 <style>${STYLE}</style>
 <link rel="stylesheet" href="${base}index.css" crossorigin>
@@ -133,10 +165,13 @@ const PERMISSIONS = [
   ...NOBODYS.map((name) => `${name}=()`),
 ].join(", ");
 
-export function guestPage(at = import.meta.url): Response {
+export function guestPage(
+  at = import.meta.url,
+  meeting: SharedMeeting | null = null,
+): Response {
   // Only this package in this version, not all that the registry has.
   const files = `${registry()}/-/cdn/${pkg.name}@${versionAt(at)}/browser/`;
-  return new Response(html(`${files}guest/`), {
+  return new Response(html(`${files}guest/`, meeting), {
     headers: {
       "content-type": "text/html; charset=utf-8",
       "content-security-policy": policy(files),
@@ -152,7 +187,17 @@ export function guestPage(at = import.meta.url): Response {
   });
 }
 
+/** The page comes whatever happens: without its meeting it still works. */
 export const openPage = (
   http: Pick<Subgraph["http"], "get">,
+  previewed: (id: string | null) => Promise<SharedMeeting | null>,
 ): ScopedRouteHandle =>
-  http.get(GUEST_PAGE, { auth: "public", body: "none" }, () => guestPage());
+  http.get(
+    GUEST_PAGE,
+    { auth: "public", body: "none" },
+    async (request: Request) => {
+      const { searchParams } = new URL(request.url, "http://here");
+      const meeting = await previewed(searchParams.get("m")).catch(() => null);
+      return guestPage(import.meta.url, meeting);
+    },
+  );

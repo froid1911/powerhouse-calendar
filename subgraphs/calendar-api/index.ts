@@ -295,7 +295,7 @@ export class CalendarApiSubgraph extends Subgraph {
     await super.onSetup();
     offerAssistant();
     try {
-      this.routes = [openPage(this.http)];
+      this.routes = [openPage(this.http, (id) => this.door.preview(id))];
       this.routes.push(...openDoor(this.http, this.door));
     } catch (error) {
       console.warn("[calendar-api] guests can't join calls", error);

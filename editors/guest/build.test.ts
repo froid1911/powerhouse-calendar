@@ -26,10 +26,11 @@ beforeAll(async () => {
 }, 60_000);
 
 describe("the guests' build", () => {
-  it("has the two files that the page names", () => {
+  it("has the three files that the page names", () => {
     const names = output.map((file) => file.fileName);
     expect(names).toContain("guest/index.js");
     expect(names).toContain("guest/index.css");
+    expect(names).toContain("guest/preview.png");
     for (const name of names) expect(name).toMatch(/^(guest|assets)\//);
   });
 

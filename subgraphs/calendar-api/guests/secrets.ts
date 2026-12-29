@@ -36,6 +36,20 @@ export function sealLink(id: string): string | null {
   return seal && `${id}.${seal}`;
 }
 
+/**
+ * A link's address on the guests' page. The browser keeps what follows the #
+ * to itself, so whoever makes a preview of the link never has the seal, and
+ * can't come in. The id before it only says which meeting the preview is of.
+ */
+export function linkPath(page: string, id: string): string | null {
+  const link = sealLink(id);
+  return link && `${page}?m=${id}#${link}`;
+}
+
+/** Whether this has the form of a link's id. */
+export const isLinkId = (id: string | null): id is string =>
+  id !== null && /^[\w-]{16}$/.test(id);
+
 /** The link's id, when the seal is ours. Asks no database. */
 export function openLink(link: unknown): string | null {
   const [, id, seal] = (typeof link === "string" && LINK.exec(link)) || [];

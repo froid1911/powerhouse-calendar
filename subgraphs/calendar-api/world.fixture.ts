@@ -487,6 +487,8 @@ export function setUpWorld(members: Level = "WRITE") {
     makeLink,
     letIn,
     goIn,
+    /** What the page is told for a preview, from the id in its address. */
+    preview: (id: string | null) => world.subgraph["door"].preview(id),
     /** What LiveKit calls the room of this meeting now. */
     roomName: async (roomId = "room-1") =>
       (await world.subgraph["callRooms"].now(roomId)).name,

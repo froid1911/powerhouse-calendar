@@ -26,6 +26,7 @@ import { Pace } from "./pace.js";
 import { isInside, isTeam, isWaiting } from "./present.js";
 import {
   hashKey,
+  isLinkId,
   newAnswerId,
   newKey,
   newLineId,
@@ -77,6 +78,9 @@ export type Reply = {
   body?: Record<string, unknown>;
   retryAfter?: number;
 };
+
+/** What the preview of a link shows of its meeting. */
+export type SharedMeeting = { title: string; isPlanned: boolean };
 
 export const GONE: Reply = { status: 200, body: { state: "GONE" } };
 
@@ -216,6 +220,8 @@ export class Door {
   private readonly halls = new Shared<Hall>(SHARED_FOR);
   private readonly insides = new Shared<Inside>(SHARED_INSIDE_FOR);
   private readonly looks = new Map<string, Promise<LinkState>>();
+  /** Previews of links: a made-up id costs a look into the database. */
+  private readonly previews = new Pace(120, 60_000);
   /** Visits whose page has closed, until they count as left. */
   private readonly closing = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -250,11 +256,8 @@ export class Door {
     this.closing.delete(visitId);
   }
 
-  /** `key` is that of the answer from this browser, if it has given one. */
-  async look(input: { link?: unknown; key?: unknown }): Promise<Reply> {
-    const id = openLink(input.link);
-    if (!id) return GONE;
-    // Many who ask at the same moment share one answer.
+  /** Many who ask at the same moment share one answer. */
+  private meetingOf(id: string): Promise<LinkState> {
     const asked =
       this.looks.get(id) ??
       this.deps
@@ -263,7 +266,25 @@ export class Door {
         .then((link) => linkState(link, this.deps.checks))
         .finally(() => this.looks.delete(id));
     this.looks.set(id, asked);
-    const meeting = await asked;
+    return asked;
+  }
+
+  /**
+   * What a preview of the link says, where somebody shares it. It has the
+   * meeting's name only: a time would stay as it was when the event is moved.
+   */
+  async preview(id: string | null): Promise<SharedMeeting | null> {
+    if (!isLinkId(id) || !this.previews.allows("all")) return null;
+    const meeting = await this.meetingOf(id);
+    if (meeting.state === "GONE") return null;
+    return { title: meeting.card.title, isPlanned: meeting.event !== null };
+  }
+
+  /** `key` is that of the answer from this browser, if it has given one. */
+  async look(input: { link?: unknown; key?: unknown }): Promise<Reply> {
+    const id = openLink(input.link);
+    if (!id) return GONE;
+    const meeting = await this.meetingOf(id);
     const body = told(meeting);
     if (meeting.state === "GONE" || !meeting.event || !hashKey(input.key))
       return { status: 200, body };

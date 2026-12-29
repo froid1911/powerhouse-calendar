@@ -355,7 +355,7 @@ describe("who makes a link", () => {
     await world.makeLink();
     expect(await world.call("calendarGuestLink", OLA, room)).toEqual({
       path: expect.stringMatching(
-        /^\/api\/@froid1911\/powerhouse-calendar\/call#[\w-]{16}\.[\w-]{24}$/,
+        /^\/api\/@froid1911\/powerhouse-calendar\/call\?m=([\w-]{16})#\1\.[\w-]{24}$/,
       ) as string,
       ...{ madeBy: MEL, madeByName: "Mel", madeAt: START },
     });
@@ -388,6 +388,42 @@ it("a guest learns the title and the time, and no more", async () => {
     ...["allDay", "endsAt", "startsAt", "state", "status", "title"],
   ]);
   expect(answer.title).toBe("Call with … and …");
+});
+
+describe("the preview of a link, for which its id is enough", () => {
+  const preview = (id: string | null) => world.preview(id);
+  const idOf = (link: string) => link.split(".")[0];
+
+  it("has the meeting's name and no time, without what isn't for guests", async () => {
+    plan({ title: `Call with bob@acme.com and ${WIL}` });
+    expect(await preview(idOf(await world.makeLink()))).toEqual({
+      title: "Call with … and …",
+      isPlanned: true,
+    });
+  });
+
+  it("isn't the key: the id alone opens nothing", async () => {
+    const id = idOf(await world.makeLink());
+    for (const link of [id, `${id}.`, `${id}.${"A".repeat(24)}`])
+      expect(await look(link)).toEqual(GONE);
+  });
+
+  it("ends with the link", async () => {
+    plan();
+    const id = idOf(await world.makeLink());
+    await world.call("calendarStopGuestLink", MEL, room);
+    expect(await preview(id)).toBeNull();
+  });
+
+  it("asks nothing for what is no id, and not for ever for made-up ones", async () => {
+    await world.makeLink();
+    world.counts.sql = 0;
+    for (const id of [null, "", "x", "A".repeat(17), "'; drop table x"])
+      expect(await preview(id)).toBeNull();
+    expect(world.counts.sql).toBe(0);
+    for (let i = 0; i < 500; i++) await preview(String(i).padStart(16, "0"));
+    expect(world.counts.sql).toBeLessThanOrEqual(120);
+  });
 });
 
 describe("what a look costs", () => {

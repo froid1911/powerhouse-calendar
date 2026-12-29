@@ -20,7 +20,7 @@ import {
 } from "./link-state.js";
 import { isLike } from "./names.js";
 import { isInside, isTeam, isWaiting } from "./present.js";
-import { isGuestId, sealLink } from "./secrets.js";
+import { isGuestId, linkPath } from "./secrets.js";
 import {
   addLink,
   answeredLinks,
@@ -594,7 +594,7 @@ export class Team {
       ({ id }) => id === link.made_by,
     );
     return {
-      path: `${this.deps.path()}#${sealLink(link.id)}`,
+      path: linkPath(this.deps.path(), link.id) ?? "",
       madeBy: link.made_by,
       madeByName: maker?.name ?? "",
       madeAt: link.made_at,
