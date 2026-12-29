@@ -59,6 +59,8 @@ export function VideoTile({
         className={`bg-white/25 text-white ${isLow ? "absolute top-1.5 right-1.5" : ""}`}
       />
     );
+  // In a tile this narrow the mark would lie on the initials.
+  const isBesideMark = isLow && !!guestMark && place.width < 150;
   return (
     <figure
       style={place}
@@ -78,7 +80,7 @@ export function VideoTile({
         />
       ) : (
         <div
-          className={`absolute inset-0 grid place-items-center ${isLow ? "pb-6.5" : ""}`}
+          className={`absolute inset-0 grid place-items-center ${isLow ? "pb-6.5" : ""} ${isBesideMark ? "pr-11" : ""}`}
           style={{ fontSize: avatar / 2.8 }}
         >
           <Avatar id={person.id} name={person.name} className="size-[2.8em]" />
