@@ -1,6 +1,6 @@
 {
   "name": "@froid1911/powerhouse-calendar",
-  "version": "1.0.11",
+  "version": "1.0.12",
   "description": "A shared team calendar for Powerhouse drives, with invitations, repeating events and built-in video meetings.",
   "keywords": [
     "calendar",
@@ -77,7 +77,7 @@
     "livekit": "docker run --rm --name calendar-livekit -p 7880:7880 -p 7881:7881 -p 50100-50120:50100-50120/udp livekit/livekit-server:v1.14.1 --dev --bind 0.0.0.0 --node-ip 127.0.0.1 --udp-port 50100-50120"
   },
   "dependencies": {
-    "@livekit/track-processors": "0.9.1",
+    "@mediapipe/tasks-vision": "0.10.14",
     "livekit-client": "2.26.3"
   },
   "devDependencies": {
@@ -100,6 +100,7 @@
     "@tailwindcss/cli": "^4.1.18",
     "@tailwindcss/vite": "^4.1.18",
     "@tanstack/react-router": "1.170.41",
+    "@types/dom-mediacapture-transform": "0.1.12",
     "@types/node": "^24.9.2",
     "@types/react": "^19.2.3",
     "@types/react-dom": "^19.2.3",

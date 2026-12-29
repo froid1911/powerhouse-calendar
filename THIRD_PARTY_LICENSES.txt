@@ -1,12 +1,11 @@
 Calendar is licensed under AGPL-3.0-only, see LICENSE. The published package
 also contains code by others, for its video calls. Their licences are below.
 
-In the app: @livekit/track-processors 0.9.1, @mediapipe/tasks-vision 0.10.14 with its selfie segmenter model, livekit-client 2.26.3, RNNoise.
+In the app: @mediapipe/tasks-vision 0.10.14 with its selfie segmenter model, livekit-client 2.26.3, RNNoise.
 In the guests' page also: react 19.2.6, react-dom 19.2.6, scheduler, and the reset of tailwindcss 4.
 
 ------------------------------------------------------------------------------
 
-@livekit/track-processors 0.9.1 (in the app)
 @mediapipe/tasks-vision 0.10.14 and the MediaPipe selfie segmenter model, float16 (in the app)
 livekit-client 2.26.3 (in the app)
 Licence: Apache-2.0
