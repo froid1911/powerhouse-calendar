@@ -1,4 +1,4 @@
-/** Placement rules for the time grid and for the tiles of a call. */
+/** Placement rules for the time grid. */
 
 export type Slot = { column: number; columns: number };
 
@@ -32,27 +32,4 @@ export function overlapColumns(
   }
   close();
   return slots;
-}
-
-/** The column count that gives `count` tiles of `ratio` the most area. */
-export function tileGrid(
-  count: number,
-  width: number,
-  height: number,
-  gap = 12,
-  ratio = 16 / 9,
-): { columns: number; tileWidth: number; tileHeight: number } {
-  let best = { columns: 1, tileWidth: 0, tileHeight: 0 };
-  for (let columns = 1; columns <= Math.max(1, count); columns += 1) {
-    const rows = Math.ceil(Math.max(1, count) / columns);
-    const availableWidth = (width - gap * (columns - 1)) / columns;
-    const availableHeight = (height - gap * (rows - 1)) / rows;
-    const tileWidth = Math.floor(
-      Math.min(availableWidth, availableHeight * ratio),
-    );
-    if (tileWidth > best.tileWidth) {
-      best = { columns, tileWidth, tileHeight: Math.floor(tileWidth / ratio) };
-    }
-  }
-  return best;
 }

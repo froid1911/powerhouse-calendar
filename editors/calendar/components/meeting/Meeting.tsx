@@ -40,6 +40,7 @@ import { GuestLink } from "../GuestLink.js";
 import { Icon } from "../icons.js";
 import { Button, IconButton, Notice, Spinner, useDismiss } from "../ui.js";
 import { Lobby, type JoinChoice } from "./Lobby.js";
+import { LayoutButton } from "./CallLayout.js";
 import { CallSettings } from "./CallSettings.js";
 import { CallWarnings } from "./CallWarnings.js";
 import { RoundButton } from "./RoundButton.js";
@@ -448,6 +449,13 @@ export function InCall({
   const [seen, setSeen] = useState(room.chat.length);
   const [menu, setMenu] = useState<"react" | "leave" | null>(null);
   const [news, setNews] = useState<string | null>(null);
+  const [pin, setPin] = useState<string | null>(null);
+  const [page, setPage] = useState(0);
+  /** A layout that is chosen is to be seen, so it lets go of a pin. */
+  const showLayout = () => {
+    setPin(null);
+    setPage(0);
+  };
   const known = useRef<Map<string, string> | null>(null);
   const handUp = room.raisedHands.includes(myId);
   const unread = panel === "chat" ? 0 : Math.max(0, room.chat.length - seen);
@@ -545,8 +553,14 @@ export function InCall({
       )}
       <div className="relative flex min-h-0 flex-1 gap-3 p-3 pb-0">
         <div className="relative min-w-0 flex-1">
-          <Stage people={call.people} raisedHands={room.raisedHands} />
-          <div className="pointer-events-none absolute inset-x-0 top-3 z-10 flex flex-col items-center gap-2 px-4">
+          <Stage
+            people={call.people}
+            raisedHands={room.raisedHands}
+            pin={pin}
+            onPin={setPin}
+            page={page}
+            onPage={setPage}
+          >
             {status && (
               <p
                 role="status"
@@ -575,7 +589,7 @@ export function InCall({
                 />
               </div>
             )}
-          </div>
+          </Stage>
           <div
             aria-hidden="true"
             className="pointer-events-none absolute bottom-4 left-6 z-10"
@@ -629,8 +643,13 @@ export function InCall({
         )}
       </div>
 
-      {settings && <CallSettings onClose={() => showSettings(false)} />}
-      <footer className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-4 px-5 py-4 max-lg:grid-cols-[auto_auto]! max-lg:justify-center! max-sm:grid-cols-1! max-sm:gap-2! max-sm:px-2! max-sm:py-2!">
+      {settings && (
+        <CallSettings
+          onLayout={showLayout}
+          onClose={() => showSettings(false)}
+        />
+      )}
+      <footer className="relative grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-4 px-5 py-4 max-lg:grid-cols-[auto_auto]! max-lg:justify-center! max-sm:grid-cols-1! max-sm:gap-2! max-sm:px-2! max-sm:py-2!">
         <p className="flex min-w-0 items-center gap-3 font-medium max-lg:hidden!">
           <span className="shrink-0 tabular-nums">{formatTime(now)}</span>
           <span className="h-4 w-px shrink-0 bg-(--cal-line)" />
@@ -748,6 +767,7 @@ export function InCall({
           </div>
         </div>
         <div className="flex items-center justify-end gap-1 max-sm:justify-center! [&_button]:min-h-11 [&_button]:min-w-11">
+          <LayoutButton onChoose={showLayout} />
           <IconButton
             icon="gear"
             label="Call settings"

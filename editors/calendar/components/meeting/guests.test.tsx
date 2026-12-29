@@ -204,7 +204,12 @@ it("a guest's page has none of the team's buttons", () => {
 it("a guest's picture says that they are one", () => {
   const tile = (who: Person) =>
     renderToString(
-      <VideoTile person={who} handRaised={false} pinned={false} />,
+      <VideoTile
+        person={who}
+        handRaised={false}
+        pinned={false}
+        place={{ left: 0, top: 0, width: 320, height: 180 }}
+      />,
     );
   expect(tile(person("g_Bo", "Bo"))).toContain(">Guest<");
   expect(tile(person("ola", "Ola"))).not.toContain(">Guest<");
