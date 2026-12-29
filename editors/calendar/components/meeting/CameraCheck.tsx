@@ -69,8 +69,9 @@ export function CameraCheck({
 
   return (
     <div>
+      {/* Clipped and not hidden, so that a long text makes it higher. */}
       <div
-        className={`relative grid aspect-video w-full place-items-center overflow-hidden rounded-3xl bg-(--cal-raised) ${pictureClass}`.trimEnd()}
+        className={`relative grid aspect-video w-full place-items-center overflow-clip rounded-3xl bg-(--cal-raised) ${pictureClass}`.trimEnd()}
       >
         {preview.track ? (
           <Video
@@ -78,7 +79,7 @@ export function CameraCheck({
             className={`absolute inset-0 size-full object-cover ${mirror && preview.track.getSourceTrackSettings().facingMode !== "environment" ? "-scale-x-100" : ""}`}
           />
         ) : (
-          <div className="mb-10 flex max-w-sm flex-col items-center gap-4 px-6 text-center text-sm text-(--cal-dim) max-md:gap-2!">
+          <div className="mt-3 mb-20 flex max-w-sm flex-col items-center gap-4 px-6 text-center text-sm text-(--cal-dim) max-md:gap-2!">
             <Avatar
               id={id}
               name={name}
