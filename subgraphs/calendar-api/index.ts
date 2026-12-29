@@ -285,6 +285,10 @@ type LoadedRoom = {
   isHost: boolean;
 };
 
+/** A locked room asks for more: only its hosts come in. */
+const isWelcome = ({ member, room, isHost }: LoadedRoom) =>
+  member !== null || room.allowGuests || isHost;
+
 export class CalendarApiSubgraph extends Subgraph {
   static override readonly subgraphName = "calendar-api";
 
@@ -1551,6 +1555,16 @@ export class CalendarApiSubgraph extends Subgraph {
           return subgraph.roomFor(request, caller, roomId, room, identities);
         },
       }),
+      schema.query("calendarMayJoin", {
+        description:
+          "Whether calendarJoinRoom would let the caller in right now. Refuses whoever may not see the meeting.",
+        args: room,
+        type: ph.Boolean({ required: true }),
+        resolve: async ({ args, request, subgraph }) => {
+          const loaded = await subgraph.loadRoom(request, args);
+          return isWelcome(loaded) && (!loaded.room.locked || loaded.isHost);
+        },
+      }),
       schema.mutation("calendarJoinRoom", {
         description:
           "Adds the caller to a room, and starts the room again when it had ended. A locked room refuses newcomers.",
@@ -1558,7 +1572,7 @@ export class CalendarApiSubgraph extends Subgraph {
         type: roomType,
         resolve: async ({ args, request, subgraph }) => {
           const loaded = await subgraph.loadRoom(request, args);
-          if (!loaded.member && !loaded.room.allowGuests && !loaded.isHost) {
+          if (!isWelcome(loaded)) {
             throw new ForbiddenError(
               "to join: this meeting is for calendar members only",
             );

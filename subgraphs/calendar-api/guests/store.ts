@@ -113,6 +113,16 @@ export async function visitOf(
   };
 }
 
+export const visitById = (
+  db: Db,
+  id: string,
+): Promise<GuestVisit | undefined> =>
+  db
+    .selectFrom("guest_visits")
+    .selectAll()
+    .where("id", "=", id)
+    .executeTakeFirst();
+
 /** Everybody who still counts for the call in this room. */
 export async function visitsIn(
   db: Db,
@@ -178,6 +188,19 @@ export async function linesIn(
     .limit(MOST_LINES)
     .execute();
   return rows.reverse();
+}
+
+/** Which line of the guests is the newest here, if there is one. */
+export async function lastLineIn(db: Db, roomId: string): Promise<string> {
+  const line = await db
+    .selectFrom("guest_chat")
+    .select("id")
+    .where("room_id", "=", roomId)
+    .orderBy("at", "desc")
+    .orderBy("id")
+    .limit(1)
+    .executeTakeFirst();
+  return line?.id ?? "";
 }
 
 /** Changes the state of a visit that is in one of `from`. Says if it was. */

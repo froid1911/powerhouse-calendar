@@ -30,6 +30,7 @@ import {
   endVisits,
   iso,
   KEEP,
+  lastLineIn,
   linesIn,
   linkById,
   linkOfRoom,
@@ -445,7 +446,8 @@ export class Team {
     const settle = visits.filter(({ state }) => state !== "WAITING");
     if (guests.length === 0 && settle.length === 0) {
       this.alone.delete(roomId);
-      this.tellIfNew(driveId, roomId, this.shown(visits, identities, now));
+      const shown = this.shown(visits, identities, now);
+      await this.tellIfNew(db, driveId, roomId, shown);
       return { out: [], goOn: false };
     }
 
@@ -453,7 +455,7 @@ export class Team {
     else if (now - (this.alone.get(roomId) ?? now) >= ALONE_FOR) {
       await endVisits(db, roomId, IN_THIS_CALL);
       this.alone.delete(roomId);
-      this.tellIfNew(driveId, roomId, []);
+      await this.tellIfNew(db, driveId, roomId, []);
       return { out: guests, goOn: false };
     } else if (!this.alone.has(roomId)) this.alone.set(roomId, now);
 
@@ -474,7 +476,8 @@ export class Team {
     const left = visits.filter(
       (one) => one.state !== "IN" || stay.includes(one),
     );
-    this.tellIfNew(driveId, roomId, this.shown(left, identities, now));
+    const shown = this.shown(left, identities, now);
+    await this.tellIfNew(db, driveId, roomId, shown);
     return {
       out: guests.filter((one) => !stay.some(({ id }) => id === one)),
       goOn: settle.some(
@@ -483,13 +486,19 @@ export class Team {
     };
   }
 
-  /** Another server may have heard the knock, and nobody hears it end. */
-  private tellIfNew(
+  /**
+   * Another server may have heard the knock, the hand or the message, and
+   * nobody hears a knock end.
+   */
+  private async tellIfNew(
+    db: Db,
     driveId: string,
     roomId: string,
     shown: readonly GuestVisit[],
-  ): void {
-    const now = shown.map(({ id, state }) => `${id} ${state}`).join();
+  ): Promise<void> {
+    const line = shown.length > 0 ? await lastLineIn(db, roomId) : "";
+    const people = shown.map(({ id, state, hand }) => `${id} ${state} ${hand}`);
+    const now = [...people, line].join();
     const before = this.told.get(roomId) ?? "";
     if (now) this.told.set(roomId, now);
     else this.told.delete(roomId);

@@ -160,6 +160,33 @@ function useRoom(
   return { room, setRoom, error, reload };
 }
 
+/**
+ * Whether somebody can come back after a call that stopped for them. A host who
+ * takes a person out of the call leaves them their access. Whoever was taken
+ * off the calendar has none, and only the server can tell the two apart.
+ */
+function useWayBack(
+  api: MeetingApi | null,
+  roomId: string,
+  end: CallEnd | "left" | null,
+): boolean {
+  const isRemoved = end === "removed";
+  const [mayJoin, setMayJoin] = useState(false);
+  useEffect(() => {
+    if (!api || !isRemoved) return;
+    let current = true;
+    api.mayJoin(roomId).then(
+      (may) => current && setMayJoin(may),
+      () => undefined,
+    );
+    return () => {
+      current = false;
+      setMayJoin(false);
+    };
+  }, [api, roomId, isRemoved]);
+  return !isRemoved || mayJoin;
+}
+
 /** A whole meeting, from the lobby to the goodbye. It fills its parent. */
 export function Meeting({
   calendar,
@@ -180,6 +207,7 @@ export function Meeting({
   const [left, setLeft] = useState(false);
   const inCall = call.roomId === roomId && call.status !== "idle";
   const end = left ? "left" : call.roomId === roomId ? call.end : null;
+  const canComeBack = useWayBack(api, roomId, end);
   const { active, poll } = roomSyncMode({ inCall, end, joining });
   const { room, setRoom, error, reload } = useRoom(api, roomId, active, poll);
   const mayInvite = me !== null && can(me.role, "createEvent", false);
@@ -342,14 +370,16 @@ export function Meeting({
       <Centered>
         <h1 className="text-3xl font-medium">{ENDS[end]}</h1>
         <div className="mt-8 flex flex-wrap justify-center gap-3">
-          <Button
-            onClick={() => {
-              setLeft(false);
-              void leaveCall();
-            }}
-          >
-            Join again
-          </Button>
+          {canComeBack && (
+            <Button
+              onClick={() => {
+                setLeft(false);
+                void leaveCall();
+              }}
+            >
+              Join again
+            </Button>
+          )}
           <Button variant="primary" onClick={onClose}>
             Go to the calendar
           </Button>
