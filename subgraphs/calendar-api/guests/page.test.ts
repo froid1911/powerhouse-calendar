@@ -18,7 +18,7 @@ afterEach(() => {
 });
 
 const open = async (at?: string) => {
-  const page = guestPage(at);
+  const page = guestPage("https://sb.test/api/x/call", at);
   const policy = new Map(
     (page.headers.get("content-security-policy") ?? "")
       .split("; ")
@@ -128,8 +128,29 @@ it("is open to all, and says nothing of a meeting it isn't asked about", async (
   expect(html).toBe(await at("?n=1"));
   expect(html).not.toContain("Secret");
   expect(says(html, "og:title")).toBe("Join the call");
+  // From here: the registry doesn't say that it is a picture.
   expect(says(html, "og:image")).toBe(
-    `https://registry.test/-/cdn/${NAME}@${pkg.version}/browser/guest/preview.png`,
+    `https://sb.test/api/x/call/preview.png?v=${pkg.version}`,
+  );
+});
+
+it("gives the picture's address as it is reached from outside", async () => {
+  const picture = async (address: string) => {
+    const get = vi.fn();
+    openPage({ get }, () => Promise.resolve(null));
+    const [, , answer] = get.mock.calls[0] as [
+      string,
+      object,
+      (request: Request) => Promise<Response>,
+    ];
+    const page = await answer(new Request(address));
+    return says(await page.text(), "og:image")?.split("?")[0];
+  };
+  expect(await picture("http://sb.test/api/x/call/")).toBe(
+    "https://sb.test/api/x/call/preview.png",
+  );
+  expect(await picture("http://localhost:4001/api/x/call")).toBe(
+    "http://localhost:4001/api/x/call/preview.png",
   );
 });
 

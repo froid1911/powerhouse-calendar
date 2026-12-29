@@ -86,7 +86,7 @@ const safe = (text: string) =>
   text.replace(/[&<>"']/g, (sign) => `&#${sign.charCodeAt(0)};`);
 
 /** The name, a few words and the picture that chats show of a link. */
-function previewOf(base: string, meeting: SharedMeeting | null): string {
+function previewOf(picture: string, meeting: SharedMeeting | null): string {
   const title = meeting?.title || "Join the call";
   const words = meeting?.isPlanned
     ? "You're invited. Open the link to see when it is, to answer or to join."
@@ -96,7 +96,7 @@ function previewOf(base: string, meeting: SharedMeeting | null): string {
     "og:site_name": "Calendar",
     "og:title": title,
     "og:description": `${words} ${WITHOUT_ACCOUNT}`,
-    "og:image": `${base}preview.png`,
+    "og:image": picture,
     "og:image:width": "1200",
     "og:image:height": "630",
     "og:image:alt": "A calendar page and a camera",
@@ -109,7 +109,11 @@ function previewOf(base: string, meeting: SharedMeeting | null): string {
     .join("\n");
 }
 
-const html = (base: string, meeting: SharedMeeting | null) => `<!doctype html>
+const html = (
+  base: string,
+  picture: string,
+  meeting: SharedMeeting | null,
+) => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -117,7 +121,7 @@ const html = (base: string, meeting: SharedMeeting | null) => `<!doctype html>
 <meta name="color-scheme" content="light dark">
 <title>Join the call</title>
 <meta name="description" content="Type your name and ask to join. ${WITHOUT_ACCOUNT}">
-${previewOf(base, meeting)}
+${previewOf(picture, meeting)}
 <link rel="icon" href="${ICON}">
 <style>${STYLE}</style>
 <link rel="stylesheet" href="${base}index.css" crossorigin>
@@ -165,13 +169,23 @@ const PERMISSIONS = [
   ...NOBODYS.map((name) => `${name}=()`),
 ].join(", ");
 
+/** Only this package in this version, not all that the registry has. */
+const filesOf = (at: string) =>
+  `${registry()}/-/cdn/${pkg.name}@${versionAt(at)}/browser/`;
+
+/** Where the guests' own build is. */
+export const guestFiles = (at = import.meta.url) => `${filesOf(at)}guest/`;
+
+/** `address`: the page's own, as whoever opens it wrote it. */
 export function guestPage(
+  address: string,
   at = import.meta.url,
   meeting: SharedMeeting | null = null,
 ): Response {
-  // Only this package in this version, not all that the registry has.
-  const files = `${registry()}/-/cdn/${pkg.name}@${versionAt(at)}/browser/`;
-  return new Response(html(`${files}guest/`, meeting), {
+  const files = filesOf(at);
+  const { origin, pathname } = new URL(address);
+  const picture = `${origin}${pathname.replace(/\/+$/, "")}/preview.png?v=${encodeURIComponent(versionAt(at))}`;
+  return new Response(html(guestFiles(at), picture, meeting), {
     headers: {
       "content-type": "text/html; charset=utf-8",
       "content-security-policy": policy(files),
@@ -187,6 +201,8 @@ export function guestPage(
   });
 }
 
+const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/;
+
 /** The page comes whatever happens: without its meeting it still works. */
 export const openPage = (
   http: Pick<Subgraph["http"], "get">,
@@ -196,8 +212,14 @@ export const openPage = (
     GUEST_PAGE,
     { auth: "public", body: "none" },
     async (request: Request) => {
-      const { searchParams } = new URL(request.url, "http://here");
-      const meeting = await previewed(searchParams.get("m")).catch(() => null);
-      return guestPage(import.meta.url, meeting);
+      const address = new URL(request.url);
+      // A server behind a proxy may take itself to be reached without
+      // encryption. No browser gives a page like that the microphone, so
+      // whoever has guests is reached with it.
+      if (!LOCAL.test(address.hostname)) address.protocol = "https:";
+      const meeting = await previewed(address.searchParams.get("m")).catch(
+        () => null,
+      );
+      return guestPage(address.href, import.meta.url, meeting);
     },
   );
