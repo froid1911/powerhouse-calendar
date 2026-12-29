@@ -187,6 +187,19 @@ export async function linesIn(
   return rows.reverse();
 }
 
+/** Which line of the guests is the newest here, if there is one. */
+export async function lastLineIn(db: Db, roomId: string): Promise<string> {
+  const line = await db
+    .selectFrom("guest_chat")
+    .select("id")
+    .where("room_id", "=", roomId)
+    .orderBy("at", "desc")
+    .orderBy("id")
+    .limit(1)
+    .executeTakeFirst();
+  return line?.id ?? "";
+}
+
 /** Changes the state of a visit that is in one of `from`. Says if it was. */
 export async function move(
   db: Db,

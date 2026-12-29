@@ -699,6 +699,37 @@ describe("a restart or a second server", () => {
     await lines.return?.();
   });
 
+  it.each([
+    ["message", "chat", { text: "Hello" }],
+    ["hand", "hand", { raised: true }],
+  ])(
+    "tells its own pages about a guest's %s that it didn't hear",
+    async (_what, name, input) => {
+      const { key } = await letIn();
+      // Whoever got a pass from the first server is watched by it.
+      await world.seconds(40);
+      const lines = subscribe("drive-1");
+      expect(await world.ask(name, { key, ...input })).toMatchObject({
+        status: 200,
+      });
+      await lines.next();
+      let isTold = false;
+      const next = lines.next().then(() => (isTold = true));
+      await world.seconds(20);
+      expect(isTold).toBe(true);
+      await lines.return?.();
+      await next;
+      // Once, and not every 20 seconds.
+      const more = subscribe("drive-1");
+      let isToldAgain = false;
+      const again = more.next().then(({ done }) => (isToldAgain = !done));
+      await world.seconds(60);
+      expect(isToldAgain).toBe(false);
+      await more.return?.();
+      await again;
+    },
+  );
+
   it("asks nothing once the last guest's call is over", async () => {
     const { key, id } = await letIn();
     const waiting = await knock("Ben");
@@ -1072,7 +1103,7 @@ describe("what it costs", () => {
     for (let at = 0; at < 10; at += 1) await letIn(`Guest ${at}`);
     await world.seconds(20);
     expect(await count(() => world.seconds(20))).toEqual({
-      ...{ reads: 2, sql: 2, liveKit: 1 },
+      ...{ reads: 2, sql: 3, liveKit: 1 },
     });
   });
 
