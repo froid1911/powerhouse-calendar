@@ -1,10 +1,12 @@
 import type {
   ButtonHTMLAttributes,
   InputHTMLAttributes,
+  MouseEvent as ReactMouseEvent,
   ReactNode,
   SelectHTMLAttributes,
 } from "react";
-import { useEffect, useEffectEvent, useId, useRef } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import { isBeside } from "../lib/beside.js";
 import { initials } from "../lib/schedule.js";
 import { Icon, type IconName } from "./icons.js";
 
@@ -138,22 +140,39 @@ export function Notice({ children }: { children: ReactNode }) {
   );
 }
 
-/** A modal dialog on the browser's own `<dialog>`: focus stays inside, Escape closes. */
+const isOutside = (event: ReactMouseEvent<HTMLDialogElement>) =>
+  event.target === event.currentTarget &&
+  isBeside(event.currentTarget.getBoundingClientRect(), event);
+
+/**
+ * A modal dialog on the browser's own `<dialog>`: focus stays inside, Escape
+ * and a click outside close it.
+ */
 export function Dialog({
   title,
   onClose,
+  outside = "close",
   children,
   footer,
   className = "max-w-lg",
 }: {
   title: string;
   onClose: () => void;
+  /** What a click outside does: with unsaved changes the dialog asks first. */
+  outside?: "close" | "ask" | "stay";
   children: ReactNode;
   footer?: ReactNode;
   className?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  const [asking, setAsking] = useState(false);
+  const pressedOutside = useRef(false);
+  const lastFocus = useRef<Element | null>(null);
+  function keepEditing() {
+    setAsking(false);
+    if (lastFocus.current instanceof HTMLElement) lastFocus.current.focus();
+  }
   useEffect(() => {
     const dialog = ref.current;
     dialog?.showModal();
@@ -167,7 +186,21 @@ export function Dialog({
       aria-labelledby={titleId}
       onCancel={(event) => {
         event.preventDefault();
-        onClose();
+        if (asking) keepEditing();
+        else onClose();
+      }}
+      onPointerDown={(event) => {
+        pressedOutside.current = isOutside(event);
+        if (pressedOutside.current && !asking)
+          lastFocus.current = document.activeElement;
+      }}
+      onClick={(event) => {
+        // Selecting text may end outside, and the second half of a double
+        // click on the calendar lands beside the dialog that the first opened.
+        if (!pressedOutside.current || !isOutside(event) || event.detail > 1)
+          return;
+        if (outside === "close") onClose();
+        if (outside === "ask") setAsking(true);
       }}
       className={`cal-pop m-auto max-h-[92dvh] w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-3xl bg-(--cal-raised) text-(--cal-ink) shadow-(--cal-shadow) backdrop:bg-black/45 open:flex ${className}`}
     >
@@ -177,10 +210,32 @@ export function Dialog({
         </h2>
         <IconButton icon="close" label="Close" onClick={onClose} />
       </header>
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">{children}</div>
-      {footer && (
+      <div
+        className="min-h-0 flex-1 overflow-y-auto px-6 pb-6"
+        onPointerDown={() => setAsking(false)}
+      >
+        {children}
+      </div>
+      {(footer || asking) && (
         <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-(--cal-line) px-6 py-4">
-          {footer}
+          {asking ? (
+            <>
+              <p
+                role="alert"
+                className="mr-auto text-sm font-medium max-sm:w-full"
+              >
+                Discard your changes?
+              </p>
+              <Button variant="danger" onClick={onClose}>
+                Discard
+              </Button>
+              <Button variant="primary" autoFocus onClick={keepEditing}>
+                Keep editing
+              </Button>
+            </>
+          ) : (
+            footer
+          )}
         </footer>
       )}
     </dialog>

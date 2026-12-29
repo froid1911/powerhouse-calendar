@@ -43,6 +43,17 @@ export function SettingsDialog({
   const [myName, setMyName] = useState(me?.name ?? identity.name);
   const [email, setEmail] = useState(me?.email ?? "");
   const [saving, setSaving] = useState(false);
+  const typed = JSON.stringify([
+    name,
+    timezone,
+    duration,
+    [...days].sort(),
+    from,
+    to,
+    myName,
+    email,
+  ]);
+  const [untouched] = useState(typed);
   if (!snapshot) return null;
   const zones = TIMEZONES.includes(timezone)
     ? TIMEZONES
@@ -104,6 +115,7 @@ export function SettingsDialog({
     <Dialog
       title="Settings"
       onClose={onClose}
+      outside={saving ? "stay" : typed === untouched ? "close" : "ask"}
       className="max-w-2xl"
       footer={
         <>
