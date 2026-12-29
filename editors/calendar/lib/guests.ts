@@ -1,4 +1,5 @@
 /** People without an account, as the team's pages speak of them. */
+import { ANSWER_LABELS } from "./answers.js";
 import type { CalendarRoom, RoomGuest } from "./api.js";
 import { voiceOptions } from "./call/voice-options.js";
 
@@ -11,6 +12,19 @@ export function knockText(waiting: readonly RoomGuest[]): string | null {
   return waiting.length === 1
     ? `${waiting[0].name} wants to join`
     : `${waiting.length} people are waiting`;
+}
+
+export const SAME_NAME = "A member has this name too. Check who it is.";
+
+/** For whoever lets them in, or null when this browser has not answered. */
+export function invitationText({
+  answer,
+  answeredAs,
+}: RoomGuest): string | null {
+  if (!answer) return null;
+  const word = ANSWER_LABELS[answer].toLowerCase();
+  const said = `Said ${word} to the invitation`;
+  return answeredAs ? `${said} as ${answeredAs}` : said;
 }
 
 const heard = new Set<string>();

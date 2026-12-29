@@ -1,7 +1,7 @@
 /** When a link opens and closes, for every kind of date. */
 import { describe, expect, it } from "vitest";
 import type { Repeating } from "../../../lib/recurrence.js";
-import { meetingTime } from "./meeting-time.js";
+import { lastOver, meetingTime } from "./meeting-time.js";
 
 const event = (more: Partial<Repeating> = {}): Repeating => ({
   startAt: "2027-03-02T14:00:00.000Z",
@@ -146,5 +146,35 @@ describe("an all-day event", () => {
     const weekly = day("Pacific/Auckland", { recurrence: "WEEKLY" });
     expect(at(weekly, "2027-03-02T14:00:00Z")).toBe("EARLY 2027-03-09T00:00");
     expect(at(weekly, "2027-03-08T11:00:00Z")).toBe("OPEN 2027-03-09T00:00");
+  });
+});
+
+describe("when the last date is over", () => {
+  const last = (more: Partial<Repeating> = {}) => {
+    const over = lastOver(event(more));
+    return over === null ? null : new Date(over).toISOString().slice(0, 16);
+  };
+  const until = (recurrence: Repeating["recurrence"], day: string) =>
+    last({ recurrence, recurrenceUntil: new Date(day).toISOString() });
+
+  it("one date, a repetition with an end, and one without", () => {
+    expect(last()).toBe("2027-03-02T15:00");
+    expect(until("DAILY", "2027-03-05")).toBe("2027-03-04T15:00");
+    expect(until("MONTHLY", "2027-05-01")).toBe("2027-04-02T14:00");
+    expect(until("YEARLY", "2031-01-01")).toBe("2030-03-02T15:00");
+    expect(last({ recurrence: "WEEKLY" })).toBeNull();
+  });
+
+  it("an end before the first date leaves that one", () => {
+    expect(until("WEEKLY", "2027-01-01")).toBe("2027-03-02T15:00");
+  });
+
+  it("whole days end at midnight where they take place", () => {
+    expect(
+      last({
+        ...{ allDay: true, startAt: "2027-03-02T00:00:00.000Z" },
+        endAt: "2027-03-04T00:00:00.000Z",
+      }),
+    ).toBe("2027-03-03T23:00");
   });
 });

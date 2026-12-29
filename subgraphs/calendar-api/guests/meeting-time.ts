@@ -18,6 +18,8 @@ export type MeetingTime = {
   isPast: boolean;
   startsAt: string | null;
   endsAt: string | null;
+  /** The moment this date is over, also for whole days. */
+  over: number | null;
 };
 
 type Date_ = Occurrence & { from: number; to: number };
@@ -46,8 +48,10 @@ const between = (event: Repeating, from: number, to: number) =>
   occurrences(event, from - DAY, to + DAY).map((date) => real(event, date));
 
 /** Looks further only for what repeats seldom: 29 February is 8 years off at most. */
+const REACHES = [40, 400, 9 * 366];
+
 function next(event: Repeating, now: number): Date_ | undefined {
-  for (const days of [40, 400, 9 * 366]) {
+  for (const days of REACHES) {
     const found = between(event, now, now + days * DAY).find(
       ({ from }) => from > now,
     );
@@ -56,15 +60,28 @@ function next(event: Repeating, now: number): Date_ | undefined {
   return undefined;
 }
 
+/** When the last date is over, or null for an event that repeats for ever. */
+export function lastOver(event: Repeating): number | null {
+  if (event.recurrence && !event.recurrenceUntil) return null;
+  const until = Date.parse(event.recurrenceUntil ?? "");
+  if (event.recurrence)
+    for (const days of REACHES) {
+      const last = between(event, until - days * DAY, until).at(-1);
+      if (last) return last.to;
+    }
+  return real(event, event).to;
+}
+
 const say = (
   phase: MeetingTime["phase"],
-  date?: Occurrence,
+  date?: Occurrence & { to?: number },
   isPast = false,
 ): MeetingTime => ({
   phase,
   isPast,
   startsAt: date?.startAt ?? null,
   endsAt: date?.endAt ?? null,
+  over: date?.to ?? null,
 });
 
 /** `endedAt` is when a host last ended the call and nobody started it again. */

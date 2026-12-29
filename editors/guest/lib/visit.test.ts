@@ -2,9 +2,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   NoAnswer,
+  type Answered,
   type Changed,
   type Knocked,
   type Looked,
+  type Mine,
   type PassGiven,
   type Visited,
 } from "./guest-api.js";
@@ -20,6 +22,7 @@ const room = {
   you: { callId: "g_1", name: "Anna" },
   people: [],
 };
+const YES: Mine = { name: "Anna", answer: "YES", isOld: false };
 const WAITS: Visited = { state: "WAITING", teamIsHere: true };
 const IN: Visited = { state: "IN", room };
 
@@ -35,6 +38,7 @@ const store = () => {
 /** What the server says now, and what it was asked. */
 let says: {
   look: Looked;
+  answer: Answered;
   knock: Knocked;
   state: Visited;
   pass: PassGiven;
@@ -68,8 +72,14 @@ const load = async () => {
       };
     },
     api: {
-      look: () => answer("look", says.look),
-      knock: (_link, name, key) => answer(`knock ${name} ${key}`, says.knock),
+      look: (_link, key) => answer(key ? `look ${key}` : "look", says.look),
+      answer: (_link, name, said, key) =>
+        answer(`answer ${name} ${said} ${key}`, says.answer),
+      knock: (_link, name, key, answerKey) =>
+        answer(
+          `knock ${name} ${key}${answerKey ? ` ${answerKey}` : ""}`,
+          says.knock,
+        ),
       state: (key) => answer(`state ${key}`, says.state),
       pass: (key) => answer(`pass ${key}`, says.pass),
       leave: async (key) => void asked.push(`leave ${key}`),
@@ -97,6 +107,7 @@ const letIn = async () => {
 beforeEach(() => {
   says = {
     look: { state: "OPEN", ...card },
+    answer: { state: "EARLY", ...card, key: "a1", mine: YES },
     knock: { state: "WAITING", key: "k1" },
     state: WAITS,
     pass: { url: "wss://x", token: "t" },
@@ -131,7 +142,7 @@ describe("a new guest", () => {
 
   it.each([
     [{ state: "GONE" }, { at: "shut", why: "GONE" }, null],
-    [{ state: "EARLY", ...card }, { at: "closed", why: "EARLY" }, 30_000],
+    [{ state: "EARLY", ...card }, { at: "invited", card }, 30_000],
     [{ state: "OVER", ...card }, { at: "closed", why: "OVER" }, 30_000],
     [{ state: "LOCKED", ...card }, { at: "closed", why: "LOCKED" }, 10_000],
   ] as const)("%o", async (looked, shown, again) => {
@@ -160,6 +171,134 @@ describe("a new guest", () => {
     hidden = false;
     await visit.refresh();
     expect(asked).toEqual(["look"]);
+  });
+});
+
+describe("an invitation", () => {
+  const ANSWER_KEY = "calendar:guest:answer:AAAABBBBCCCCDDDD";
+  const early = (mine?: Mine): Looked => ({
+    ...{ state: "EARLY", ...card },
+    ...(mine ? { mine } : {}),
+  });
+  beforeEach(async () => {
+    says.look = early();
+    await load();
+    asked.length = 0;
+  });
+
+  it("is answered, and this browser remembers with which key", async () => {
+    expect(visit.get()).toMatchObject({ mine: null, asking: false });
+    const answering = visit.answer("Anna", "YES");
+    expect(visit.get().asking).toBe(true);
+    expect(await answering).toBe(true);
+    expect(asked).toEqual(["answer Anna YES null"]);
+    expect(visit.get()).toMatchObject({
+      ...{ view: { at: "invited" }, mine: YES, asking: false, problem: null },
+    });
+    expect(due?.ms).toBe(30_000);
+    says.look = early(YES);
+    await load();
+    expect(asked.at(-1)).toBe("look a1");
+    expect(visit.get().mine).toEqual(YES);
+    await visit.answer("Anna", "NO");
+    expect(asked.at(-1)).toBe("answer Anna NO a1");
+  });
+
+  it("is answered once, however often the button is pressed", async () => {
+    const both = [visit.answer("Anna", "YES"), visit.answer("Anna", "YES")];
+    expect(await Promise.all(both)).toEqual([true, false]);
+    expect(asked).toHaveLength(1);
+  });
+
+  it("asks again when the time was changed", async () => {
+    await visit.answer("Anna", "YES");
+    const startsAt = "2027-03-09T14:00:00.000Z";
+    says.look = { ...early({ ...YES, isOld: true }), startsAt } as Looked;
+    await next();
+    expect(visit.get()).toMatchObject({
+      ...{ mine: { isOld: true }, view: { at: "invited", card: { startsAt } } },
+    });
+  });
+
+  it("counts for nothing once a member has removed the answer", async () => {
+    await visit.answer("Anna", "YES");
+    await next();
+    expect(visit.get().mine).toBeNull();
+    expect(local.getItem(ANSWER_KEY)).toBeNull();
+    await visit.answer("Anna", "YES");
+    expect(asked.at(-1)).toBe("answer Anna YES null");
+  });
+
+  it.each(["NAME", "SLOW_DOWN", "TOO_MANY"] as const)(
+    "%s is said, and stays there while the page asks on",
+    async (error) => {
+      says.answer = { error, retryAfter: null };
+      expect(await visit.answer("Anna", "YES")).toBe(false);
+      await next();
+      expect(visit.get()).toMatchObject({
+        ...{ view: { at: "invited" }, problem: error, asking: false },
+      });
+    },
+  );
+
+  it("can be answered again when there was no connection", async () => {
+    isAway = true;
+    expect(await visit.answer("Anna", "YES")).toBe(false);
+    expect(visit.get()).toMatchObject({ problem: "NO_ANSWER", mine: null });
+    isAway = false;
+    expect(await visit.answer("Anna", "YES")).toBe(true);
+    expect(visit.get()).toMatchObject({ problem: null, mine: YES });
+  });
+
+  it.each([
+    [{ state: "GONE" }, { at: "shut", why: "GONE" }],
+    [
+      { state: "OVER", ...card },
+      { at: "closed", why: "OVER" },
+    ],
+  ] as const)("the server says %o instead", async (said, shown) => {
+    says.answer = said;
+    expect(await visit.answer("Anna", "YES")).toBe(false);
+    expect(view()).toMatchObject(shown);
+    expect(visit.get().asking).toBe(false);
+  });
+
+  it("is not undone by a look that was asked before", async () => {
+    let old: (looked: Looked) => void = () => undefined;
+    const slow = new Promise<Looked>((done) => (old = done));
+    vi.spyOn(visit["deps"].api, "look").mockReturnValueOnce(slow);
+    const looking = visit.refresh();
+    await visit.answer("Anna", "YES");
+    old(early());
+    await looking;
+    expect(visit.get().mine).toEqual(YES);
+    expect(local.getItem(ANSWER_KEY)).toBe("a1");
+  });
+
+  it("becomes the door when it is time, and the team learns of it", async () => {
+    await visit.answer("Anna", "YES");
+    says.look = { state: "OPEN", ...card, mine: YES };
+    due?.run();
+    await vi.waitFor(() => expect(view().at).toBe("door"));
+    expect(visit.get().mine).toEqual(YES);
+    await visit.ask("Anna");
+    expect(asked).toContain("knock Anna null a1");
+  });
+
+  it("comes back when the event is moved while they wait", async () => {
+    await visit.answer("Anna", "YES");
+    says.look = { state: "OPEN", ...card, mine: YES };
+    await load();
+    await visit.ask("Anna");
+    says.look = early({ ...YES, isOld: true });
+    says.state = { state: "EARLY", ...card };
+    await next();
+    expect(asked).toEqual(["state k1", "look a1"]);
+    expect(visit.get()).toMatchObject({
+      ...{ view: { at: "invited" }, mine: { isOld: true } },
+    });
+    // They keep their place on the list.
+    expect(due?.ms).toBe(10_000);
   });
 });
 

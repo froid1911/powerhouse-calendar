@@ -45,6 +45,7 @@ export function openDoor(
     (input: Input, request: Request) => Promise<Reply>
   > = {
     look: (input) => door.look(input),
+    answer: (input, request) => door.answer(input, addressOf(request.headers)),
     knock: (input, request) => door.knock(input, addressOf(request.headers)),
     state: (input) => door.state(input),
     pass: (input) => door.pass(input),

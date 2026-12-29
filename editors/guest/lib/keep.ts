@@ -26,8 +26,10 @@ export function keepFor(
   local: Store | null = safely(() => localStorage),
   tab: Store | null = safely(() => sessionStorage),
 ) {
-  const visit = `${PREFIX}:visit:${link.split(".")[0]}`;
-  const inCall = `${PREFIX}:call:${link.split(".")[0]}`;
+  const [id] = link.split(".");
+  const visit = `${PREFIX}:visit:${id}`;
+  const inCall = `${PREFIX}:call:${id}`;
+  const answer = `${PREFIX}:answer:${id}`;
   const read = (store: Store | null, name: string) =>
     safely(() => store?.getItem(name)) ?? null;
   const write = (store: Store | null, name: string, value: string | null) =>
@@ -38,6 +40,9 @@ export function keepFor(
     /** The key of the visit: with it nobody has to let them in again. */
     key: () => read(local, visit),
     setKey: (key: string | null) => write(local, visit, key),
+    /** The key of the answer to the invitation: only with it one can change it. */
+    answerKey: () => read(local, answer),
+    setAnswerKey: (key: string | null) => write(local, answer, key),
     name: () => read(local, `${PREFIX}:name`) ?? "",
     setName: (name: string) => write(local, `${PREFIX}:name`, name),
     /** Set while this tab is in the call, so that a reload goes back into it. */

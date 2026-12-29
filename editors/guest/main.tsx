@@ -46,6 +46,9 @@ window.addEventListener("pageshow", (event) => {
 // Another link pasted into the same tab.
 window.addEventListener("hashchange", () => location.reload());
 
+// Without a "?", where a mail program notes who opened it.
+const url = `${location.origin}${location.pathname}#${link}`;
+
 createRoot(document.getElementById("root")!).render(
-  <GuestPage visit={visit} keep={keep} after={after} />,
+  <GuestPage visit={visit} keep={keep} url={url} after={after} />,
 );

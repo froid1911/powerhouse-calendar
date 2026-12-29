@@ -1,12 +1,27 @@
 /** Guests who ask to join, for whoever is in the call. */
 import { useState, type MouseEvent } from "react";
 import type { RoomGuest } from "../../lib/api.js";
-import { knockText } from "../../lib/guests.js";
+import { invitationText, knockText, SAME_NAME } from "../../lib/guests.js";
 import { Avatar, Button } from "../ui.js";
 
 type Answer = (guestId: string, letIn: boolean) => Promise<boolean>;
 
-const SAME_NAME = "A member has this name too. Check who it is.";
+/** Below the name: that they were invited, and that a member is called so. */
+function About({ guest }: { guest: RoomGuest }) {
+  const invited = invitationText(guest);
+  return (
+    <>
+      {invited && (
+        <span className="block text-xs [overflow-wrap:anywhere] text-(--cal-dim)">
+          {invited}
+        </span>
+      )}
+      {guest.sameName && (
+        <span className="block text-xs text-[#f4d07c]">{SAME_NAME}</span>
+      )}
+    </>
+  );
+}
 
 /** Both buttons for one guest. They go away with the guest. */
 function Answers({ guest, onAnswer }: { guest: RoomGuest; onAnswer: Answer }) {
@@ -78,9 +93,7 @@ export function WaitingCard({
           <strong className="block font-medium [overflow-wrap:anywhere]">
             {text}
           </strong>
-          {isOne && guest.sameName && (
-            <span className="block text-xs text-[#f4d07c]">{SAME_NAME}</span>
-          )}
+          {isOne && <About guest={guest} />}
         </span>
       </span>
       {isOne ? (
@@ -124,11 +137,7 @@ export function WaitingList({
                 <span className="block [overflow-wrap:anywhere]">
                   {guest.name}
                 </span>
-                {guest.sameName && (
-                  <span className="block text-xs text-[#f4d07c]">
-                    {SAME_NAME}
-                  </span>
-                )}
+                <About guest={guest} />
               </span>
             </span>
             <Answers guest={guest} onAnswer={onAnswer} />

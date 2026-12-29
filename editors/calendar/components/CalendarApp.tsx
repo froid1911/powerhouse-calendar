@@ -464,6 +464,7 @@ export function CalendarApp() {
           canEdit={canEdit(open.entry)}
           canAnswer={Boolean(me)}
           guestApi={guestApi}
+          answersApi={features?.live ? api : null}
           meetingLink={meetingLink}
           eventLink={eventLink}
           onJoin={() => join(openEvent)}

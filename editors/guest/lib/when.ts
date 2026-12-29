@@ -47,11 +47,14 @@ export function when(card: Card, now = new Date()): string | null {
 
 /** From when on somebody can ask to join a meeting that is still to come. */
 export function opens({ startsAt, allDay }: Card, now = new Date()): string {
-  if (!startsAt) return "Come back when it starts.";
-  if (allDay) return "Come back on that day.";
+  if (!startsAt) return "Open this same link when it starts.";
+  if (allDay) return "Open this same link on the day.";
   const start = new Date(startsAt);
   const at = addMinutes(start, -OPENS_BEFORE);
+  const again = isSameDay(at, now)
+    ? "Open this same link later today."
+    : "Open this same link on the day.";
   // The day of the meeting stands beside this already.
   const day = isSameDay(at, start) ? "" : `${dayName(at, now)}, `;
-  return `You can ask to join from ${day.replace(/^To/, "to")}${formatTime(at)}.`;
+  return `${again} You can ask to join from ${day.replace(/^To/, "to")}${formatTime(at)}.`;
 }

@@ -19,9 +19,12 @@ afterEach(() => {
 });
 
 it("asks each address for what it takes, and no more", async () => {
-  await api.look("a.b");
-  await api.knock("a.b", "Anna", null);
-  await api.knock("a.b", "Anna", "k");
+  await api.look("a.b", null);
+  await api.look("a.b", "ak");
+  await api.answer("a.b", "Anna", "YES", null);
+  await api.answer("a.b", "Anna", "NO", "ak");
+  await api.knock("a.b", "Anna", null, null);
+  await api.knock("a.b", "Anna", "k", "ak");
   await api.state("k");
   await api.pass("k");
   await api.leave("k");
@@ -29,8 +32,11 @@ it("asks each address for what it takes, and no more", async () => {
   await api.hand("k", true);
   expect(asked.map(({ url, body }) => [url.slice(BASE.length), body])).toEqual([
     ["/look", { link: "a.b" }],
+    ["/look", { link: "a.b", key: "ak" }],
+    ["/answer", { link: "a.b", name: "Anna", answer: "YES" }],
+    ["/answer", { link: "a.b", name: "Anna", answer: "NO", key: "ak" }],
     ["/knock", { link: "a.b", name: "Anna" }],
-    ["/knock", { link: "a.b", name: "Anna", key: "k" }],
+    ["/knock", { link: "a.b", name: "Anna", key: "k", answerKey: "ak" }],
     ["/state", { key: "k" }],
     ["/pass", { key: "k" }],
     ["/leave", { key: "k" }],
@@ -54,7 +60,7 @@ it("gives answers and refusals as they are, with how long to wait", async () => 
   });
   answer = () =>
     Response.json({ error: "NAME", message: "…" }, { status: 400 });
-  expect(await api.knock("a.b", " ", null)).toMatchObject({
+  expect(await api.knock("a.b", " ", null, null)).toMatchObject({
     ...{ error: "NAME", retryAfter: null },
   });
   answer = () => Response.json({ url: "wss://x", token: "t" });

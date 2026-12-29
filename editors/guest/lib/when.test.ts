@@ -29,10 +29,20 @@ it("shows the dates of an all-day event, wherever one is", () => {
   expect(days("2027-03-04", "2027-03-06")).toMatch(/^Thu.* – Fri/);
 });
 
-it("says from when on one can ask", () => {
-  const text = opens(card(at(2, 15), at(2, 16)), now);
-  expect(text).toMatch(/^You can ask to join from (14:30|2:30.PM)\.$/);
+it("says that the same link opens the call, and from when on", () => {
+  const later = opens(card(at(4, 15), at(4, 16)), now);
+  expect(later).toMatch(
+    /^Open this same link on the day\. You can ask to join from (14:30|2:30.PM)\./,
+  );
+  expect(opens(card(at(2, 15), at(2, 16)), now)).toMatch(
+    /^Open .+ later today/,
+  );
   expect(opens(card(at(4, 9), at(4, 10)), now)).toMatch(/from 0?8:30/);
   expect(opens(card(at(4, 0), at(4, 1)), now)).toContain("from tomorrow, ");
-  expect(opens(card(at(9, 0), null, true), now)).toBe("Come back on that day.");
+});
+
+it("names no hour for an all-day meeting", () => {
+  expect(opens(card(at(9, 0), null, true), now)).toBe(
+    "Open this same link on the day.",
+  );
 });

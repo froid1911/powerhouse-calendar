@@ -37,17 +37,31 @@ function escapeText(value: string): string {
     .replace(/\r\n|\r|\n/g, "\\n");
 }
 
-const stamp = (iso: string) =>
+/** A moment as calendars write it, in UTC. */
+export const stamp = (iso: string) =>
   new Date(iso)
     .toISOString()
     .replace(/[-:]/g, "")
     .replace(/\.\d{3}/, "");
-const dateOnly = (iso: string) => stamp(iso).slice(0, 8);
+export const dateOnly = (iso: string) => stamp(iso).slice(0, 8);
 
-function localStamp(iso: string, timezone: string): string {
+/** A moment by the clock of a timezone. */
+export function localStamp(iso: string, timezone: string): string {
   const wall = wallClock(Date.parse(iso), timezone);
   const two = (value: number) => String(value).padStart(2, "0");
   return `${wall.y}${two(wall.m)}${two(wall.d)}T${two(wall.h)}${two(wall.min)}00`;
+}
+
+/** How it repeats, as calendars write it. */
+export function repeatRule({
+  allDay,
+  recurrence,
+  recurrenceUntil: until,
+}: IcsEvent): string | null {
+  if (!recurrence) return null;
+  const rule = RULES[recurrence];
+  if (!until) return rule;
+  return `${rule};UNTIL=${allDay ? dateOnly(until) : stamp(until)}`;
 }
 
 /** Lines hold at most 75 octets; a longer one goes on after a line break and a space. */
@@ -99,12 +113,8 @@ export function eventToIcs(
     lines.push(`DTSTART:${stamp(event.startAt)}`);
     lines.push(`DTEND:${stamp(event.endAt)}`);
   }
-  if (event.recurrence) {
-    const until = event.recurrenceUntil
-      ? `;UNTIL=${event.allDay ? dateOnly(event.recurrenceUntil) : stamp(event.recurrenceUntil)}`
-      : "";
-    lines.push(`RRULE:${RULES[event.recurrence]}${until}`);
-  }
+  const rule = repeatRule(event);
+  if (rule) lines.push(`RRULE:${rule}`);
   lines.push(`SUMMARY:${escapeText(event.title)}`);
   const description = [
     event.description,

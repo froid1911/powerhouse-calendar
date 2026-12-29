@@ -2,6 +2,7 @@
 import { hashKey, newLinkId } from "./secrets.js";
 import type {
   Db,
+  GuestAnswer,
   GuestChatLine,
   GuestLink,
   GuestVisit,
@@ -15,8 +16,10 @@ const FORGOTTEN_AFTER = HOUR;
 const NO_LASTS = 12 * HOUR;
 /** More of one call than anybody reads again. */
 const MOST_LINES = 500;
+/** For one link. An invitation to more people than that isn't a meeting. */
+export const MOST_ANSWERS = 50;
 /** Cleaned every hour, so nothing gets older than 7 days. */
-const KEEP = 7 * 24 * HOUR - HOUR;
+export const KEEP = 7 * 24 * HOUR - HOUR;
 
 export const iso = (at: number) => new Date(at).toISOString();
 
@@ -209,6 +212,110 @@ export async function endVisits(
     .execute();
 }
 
+/** An answer by the key that only the guest's browser has. */
+export async function answerWith(
+  db: Db,
+  linkId: string,
+  key: unknown,
+): Promise<GuestAnswer | undefined> {
+  const hash = hashKey(key);
+  if (!hash) return undefined;
+  return db
+    .selectFrom("guest_answers")
+    .selectAll()
+    .where("key_hash", "=", hash)
+    .where("link_id", "=", linkId)
+    .executeTakeFirst();
+}
+
+/** Everybody's answers to one invitation, the oldest first. */
+export const answersTo = (db: Db, linkId: string): Promise<GuestAnswer[]> =>
+  db
+    .selectFrom("guest_answers")
+    .selectAll()
+    .where("link_id", "=", linkId)
+    .orderBy("made_at")
+    .orderBy("id")
+    .execute();
+
+/** Adds it, unless there are too many already. Says if it did. */
+export async function addAnswer(
+  db: Db,
+  answer: Omit<GuestAnswer, "slot">,
+): Promise<boolean> {
+  // Whoever finds their place taken meanwhile has one place less to try.
+  for (let left = MOST_ANSWERS; left > 0; left -= 1) {
+    const rows = await db
+      .selectFrom("guest_answers")
+      .select("slot")
+      .where("link_id", "=", answer.link_id)
+      .execute();
+    const taken = new Set(rows.map(({ slot }) => slot));
+    const free = Array.from({ length: MOST_ANSWERS }, (_, at) => at).filter(
+      (slot) => !taken.has(slot),
+    );
+    if (free.length === 0) return false;
+    const slot = free[Math.floor(Math.random() * free.length)];
+    const added = await db
+      .insertInto("guest_answers")
+      .values({ ...answer, slot })
+      .onConflict((conflict) => conflict.doNothing())
+      .returning("id")
+      .execute();
+    if (added.length > 0) return true;
+  }
+  return false;
+}
+
+/** Says if the answer was still there. */
+export async function changeAnswer(
+  db: Db,
+  id: string,
+  changes: Partial<GuestAnswer>,
+): Promise<boolean> {
+  const changed = await db
+    .updateTable("guest_answers")
+    .set(changes)
+    .where("id", "=", id)
+    .returning("id")
+    .execute();
+  return changed.length > 0;
+}
+
+export async function removeAnswers(
+  db: Db,
+  linkId: string,
+  ids: readonly string[],
+): Promise<void> {
+  if (ids.length === 0) return;
+  await db
+    .deleteFrom("guest_answers")
+    .where("link_id", "=", linkId)
+    .where("id", "in", ids)
+    .execute();
+}
+
+/** What those who came with these visits had answered. */
+export async function answersOfVisits(
+  db: Db,
+  visitIds: readonly string[],
+): Promise<GuestAnswer[]> {
+  if (visitIds.length === 0) return [];
+  return db
+    .selectFrom("guest_answers")
+    .selectAll()
+    .where("visit_id", "in", visitIds)
+    .execute();
+}
+
+/** The links that anybody has answered. */
+export const answeredLinks = (db: Db): Promise<GuestLink[]> =>
+  db
+    .selectFrom("guest_links")
+    .selectAll()
+    .where("id", "in", (eb) => eb.selectFrom("guest_answers").select("link_id"))
+    .execute();
+
 /** Rooms where somebody was let in or sent away, for a server that starts. */
 export async function unfinishedRooms(db: Db, now: number): Promise<string[]> {
   const rows = await db
@@ -227,6 +334,21 @@ export async function cleanUp(db: Db, now: number): Promise<void> {
   const before = iso(now - KEEP);
   await db.deleteFrom("guest_chat").where("at", "<", before).execute();
   await db.deleteFrom("guest_visits").where("asked_at", "<", before).execute();
+  // Also those whose link an older version of this package has deleted.
+  await db
+    .deleteFrom("guest_answers")
+    .where("link_id", "not in", (eb) =>
+      eb
+        .selectFrom("guest_links")
+        .select("id")
+        .where((link) =>
+          link.or([
+            link("stopped_at", "is", null),
+            link("stopped_at", ">=", before),
+          ]),
+        ),
+    )
+    .execute();
   await db
     .deleteFrom("guest_links")
     .where((eb) =>

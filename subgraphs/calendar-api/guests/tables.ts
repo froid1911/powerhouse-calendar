@@ -48,10 +48,34 @@ export type GuestChatLine = {
   at: string;
 };
 
+/** The words of the members' own answers. */
+export type GuestResponse = "YES" | "MAYBE" | "NO";
+
+/** What somebody with the link said to the invitation, for all its dates. */
+export type GuestAnswer = {
+  id: string;
+  link_id: string;
+  /** One of so many for each link, so that two servers can't add one more. */
+  slot: number;
+  name: string;
+  key_hash: string;
+  answer: GuestResponse;
+  made_at: string;
+  /** The time of the event that they said it to. */
+  answered_for: string;
+  /** The end of the last date they answered for or opened the link for… */
+  last_date: string;
+  /** …and when the event began then, to know how far it was moved since. */
+  first_start: string;
+  /** Their last visit to the call, proved by the key of this answer. */
+  visit_id: string | null;
+};
+
 export type GuestsDB = {
   guest_links: GuestLink;
   guest_visits: GuestVisit;
   guest_chat: GuestChatLine;
+  guest_answers: GuestAnswer;
 };
 
 export type Db = IRelationalDb<GuestsDB>;
@@ -123,6 +147,41 @@ async function create(db: Db): Promise<void> {
     .ifNotExists()
     .on("guest_chat")
     .columns(["room_id", "at"])
+    .execute();
+  await schema
+    .createTable("guest_answers")
+    .ifNotExists()
+    .addColumn("id", "varchar(64)", (col) => col.primaryKey())
+    .addColumn("link_id", "varchar(64)", (col) => col.notNull())
+    .addColumn("slot", "integer", (col) => col.notNull())
+    .addColumn("name", "varchar(255)", (col) => col.notNull())
+    .addColumn("key_hash", "varchar(64)", (col) => col.notNull())
+    .addColumn("answer", "varchar(16)", (col) => col.notNull())
+    .addColumn("made_at", "varchar(32)", (col) => col.notNull())
+    .addColumn("answered_for", "varchar(255)", (col) => col.notNull())
+    .addColumn("last_date", "varchar(32)", (col) => col.notNull())
+    .addColumn("first_start", "varchar(32)", (col) => col.notNull())
+    .addColumn("visit_id", "varchar(64)")
+    .execute();
+  await schema
+    .createIndex("guest_answers_key")
+    .ifNotExists()
+    .unique()
+    .on("guest_answers")
+    .column("key_hash")
+    .execute();
+  await schema
+    .createIndex("guest_answers_slot")
+    .ifNotExists()
+    .unique()
+    .on("guest_answers")
+    .columns(["link_id", "slot"])
+    .execute();
+  await schema
+    .createIndex("guest_answers_visit")
+    .ifNotExists()
+    .on("guest_answers")
+    .column("visit_id")
     .execute();
 }
 

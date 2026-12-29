@@ -7,6 +7,7 @@ import type { DocumentOf } from "document-model";
 import type { MeetingRoom } from "../../../document-models/meeting-room/index.js";
 import { isWallet } from "../../../lib/address.js";
 import { guestName } from "../../../lib/call-guests.js";
+import type { Repeating } from "../../../lib/recurrence.js";
 import { publish } from "../bus.js";
 import {
   callId,
@@ -16,15 +17,26 @@ import {
   removeFromCall,
   signGuestPass,
 } from "../livekit.js";
+import { datesNow, RESPONSES, timeOf } from "./invitation.js";
 import { linkState, type LinkChecks, type LinkState } from "./link-state.js";
 import { cleanName, cleanText, freeName, memberName } from "./names.js";
 import { News } from "./news.js";
 import { Pace } from "./pace.js";
 import { isInside, isTeam, isWaiting } from "./present.js";
-import { hashKey, newKey, newLineId, newVisitId, openLink } from "./secrets.js";
 import {
+  hashKey,
+  newAnswerId,
+  newKey,
+  newLineId,
+  newVisitId,
+  openLink,
+} from "./secrets.js";
+import {
+  addAnswer,
   addLine,
   addVisit,
+  answerWith,
+  changeAnswer,
   iso,
   linesIn,
   linkById,
@@ -35,7 +47,13 @@ import {
   visitOf,
   visitsIn,
 } from "./store.js";
-import type { Db, GuestChatLine, GuestLink, GuestVisit } from "./tables.js";
+import type {
+  Db,
+  GuestAnswer,
+  GuestChatLine,
+  GuestLink,
+  GuestVisit,
+} from "./tables.js";
 
 type RoomState = DocumentOf<typeof MeetingRoom>["state"]["global"];
 
@@ -95,9 +113,20 @@ export const tryAgain = () =>
 /** The meeting's card, for whoever holds its link. */
 function told(link: LinkState): Record<string, unknown> {
   if (link.state === "GONE") return { state: "GONE" };
-  const { title, startsAt, endsAt, allDay } = link.card;
-  return { state: link.state, title, startsAt, endsAt, allDay };
+  const { title, startsAt, endsAt, allDay, repeats } = link.card;
+  const card = { title, startsAt, endsAt, allDay };
+  return { state: link.state, ...card, ...(repeats ? { repeats } : {}) };
 }
+
+/** A guest's own answer. They never hear that there are others. */
+const said = (
+  answer: Pick<GuestAnswer, "name" | "answer" | "answered_for">,
+  event: Repeating,
+) => ({
+  name: answer.name,
+  answer: answer.answer,
+  isOld: answer.answered_for !== timeOf(event),
+});
 
 export function tellRoom(link: Pick<GuestLink, "drive_id" | "room_id">): void {
   publish({
@@ -124,6 +153,9 @@ type Present = {
 export class Door {
   private readonly byAddress = new Pace(20, TEN_MINUTES);
   private readonly byLink = new Pace(30, TEN_MINUTES);
+  /** Of their own: many answers keep nobody from asking to join. */
+  private readonly answersByAddress = new Pace(20, TEN_MINUTES);
+  private readonly answersByLink = new Pace(30, TEN_MINUTES);
   private readonly byVisit = new Pace(30, 60_000);
   private readonly lines = new Pace(10, 10_000);
   private readonly manyLines = new Pace(150, TEN_MINUTES);
@@ -157,7 +189,8 @@ export class Door {
     this.closing.delete(visitId);
   }
 
-  async look(input: { link?: unknown }): Promise<Reply> {
+  /** `key` is that of the answer from this browser, if it has given one. */
+  async look(input: { link?: unknown; key?: unknown }): Promise<Reply> {
     const id = openLink(input.link);
     if (!id) return GONE;
     // Many who ask at the same moment share one answer.
@@ -169,12 +202,97 @@ export class Door {
         .then((link) => linkState(link, this.deps.checks))
         .finally(() => this.looks.delete(id));
     this.looks.set(id, asked);
-    return { status: 200, body: told(await asked) };
+    const meeting = await asked;
+    const body = told(meeting);
+    if (meeting.state === "GONE" || !meeting.event || !hashKey(input.key))
+      return { status: 200, body };
+    const db = await this.deps.db();
+    const mine = await answerWith(db, id, input.key);
+    if (!mine) return { status: 200, body };
+    const dates = datesNow(meeting.event, meeting.over, mine);
+    if (
+      dates.last_date !== mine.last_date ||
+      dates.first_start !== mine.first_start
+    )
+      await changeAnswer(db, mine.id, dates);
+    return { status: 200, body: { ...body, mine: said(mine, meeting.event) } };
   }
 
-  /** `key` is that of an earlier visit, if this browser has one. */
+  /** Without a `key` it is a new answer, and with one it changes that answer. */
+  async answer(
+    input: { link?: unknown; name?: unknown; answer?: unknown; key?: unknown },
+    address: string | null,
+  ): Promise<Reply> {
+    const id = openLink(input.link);
+    if (!id) return GONE;
+    const db = await this.deps.db();
+    const link = await linkById(db, id);
+    if (!link || link.stopped_at) return GONE;
+    const now = Date.now();
+    const inPace =
+      (address === null || this.answersByAddress.allows(address, now)) &&
+      this.answersByLink.allows(id, now);
+    if (!inPace) return this.tooOften(link);
+    const meeting = await linkState(link, this.deps.checks, now);
+    if (meeting.state === "GONE") return GONE;
+    const { event } = meeting;
+    if (!event)
+      return refuse(
+        409,
+        "NO_INVITATION",
+        "This meeting has no invitation to answer.",
+      );
+    if (meeting.isPast) return { status: 409, body: told(meeting) };
+
+    const name = cleanName(input.name);
+    if (!name) return refuse(400, "NAME", "Type your name first.");
+    const answer = RESPONSES.find((one) => one === input.answer);
+    if (!answer) return refuse(400, "ANSWER", "Say yes, maybe or no.");
+
+    const before = await answerWith(db, id, input.key);
+    const given = {
+      name,
+      answer,
+      answered_for: timeOf(event),
+      ...datesNow(event, meeting.over, before),
+    };
+    let key = input.key;
+    // A member may have removed the old one a moment ago.
+    if (!before || !(await changeAnswer(db, before.id, given))) {
+      key = newKey();
+      const added = await addAnswer(db, {
+        ...given,
+        id: newAnswerId(),
+        link_id: id,
+        key_hash: hashKey(key) ?? "",
+        made_at: iso(now),
+        visit_id: null,
+      });
+      if (!added)
+        return refuse(409, "TOO_MANY", "This invitation has too many answers.");
+    }
+    tellRoom(link);
+    const mine = said(given, event);
+    return { status: 200, body: { ...told(meeting), key, mine } };
+  }
+
+  /** A dead link stays dead, however often somebody asks. */
+  private async tooOften(link: GuestLink): Promise<Reply> {
+    const { link: known } = await this.hall(link);
+    return known.state === "GONE" ? GONE : slowDown();
+  }
+
+  /**
+   * `key` is that of an earlier visit, if this browser has one, and `answerKey`
+   * that of its answer to the invitation.
+   */
   async knock(
-    input: { link?: unknown; name?: unknown; key?: unknown },
+    input: {
+      link?: unknown;
+      name?: unknown;
+      key?: unknown;
+      answerKey?: unknown;
+    },
     address: string | null,
   ): Promise<Reply> {
     const id = openLink(input.link);
@@ -186,10 +304,7 @@ export class Door {
     const inPace =
       (address === null || this.byAddress.allows(address, now)) &&
       this.byLink.allows(id, now);
-    if (!inPace) {
-      const { link: known } = await this.hall(link);
-      return known.state === "GONE" ? GONE : slowDown();
-    }
+    if (!inPace) return this.tooOften(link);
     const state = await linkState(link, this.deps.checks, now);
     if (state.state === "GONE") return GONE;
 
@@ -222,8 +337,9 @@ export class Door {
       .filter((one) => one.state === "IN" || isWaiting(one, now))
       .map(({ name }) => name);
     const key = newKey();
+    const visitId = newVisitId();
     await addVisit(db, {
-      id: newVisitId(),
+      id: visitId,
       link_id: link.id,
       room_id: link.room_id,
       name: freeName(typed, names),
@@ -235,6 +351,8 @@ export class Door {
       let_in_at: null,
       hand: false,
     });
+    const answer = await answerWith(db, link.id, input.answerKey);
+    if (answer) await changeAnswer(db, answer.id, { visit_id: visitId });
     tellRoom(link);
     return { status: 200, body: { state: "WAITING", key } };
   }

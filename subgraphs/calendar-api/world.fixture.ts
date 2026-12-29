@@ -33,7 +33,23 @@ export type RoomAnswer = {
   chat: Array<{ authorId: string; authorName: string; text: string }>;
   raisedHands: string[];
   callIds: Array<{ callId: string; id: string }>;
-  guests: Array<{ id: string; name: string; state: string; sameName: boolean }>;
+  guests: Array<{
+    id: string;
+    name: string;
+    state: string;
+    sameName: boolean;
+    answer: string | null;
+    answeredAs: string | null;
+  }>;
+};
+
+/** One line of what guests said to an invitation. */
+export type GuestAnswerLine = {
+  id: string;
+  name: string;
+  answer: string;
+  sameName: boolean;
+  isOld: boolean;
 };
 
 /** What an address answers, with the status beside it. */
@@ -432,12 +448,13 @@ export function setUpWorld(members: Level = "WRITE") {
     guestRows: async () => {
       const db = await tables();
       return Promise.all(
-        (["guest_links", "guest_visits"] as const).map((table) =>
-          db
-            .selectFrom(table)
-            .selectAll()
-            .execute()
-            .catch(() => []),
+        (["guest_links", "guest_visits", "guest_answers"] as const).map(
+          (table) =>
+            db
+              .selectFrom(table)
+              .selectAll()
+              .execute()
+              .catch(() => []),
         ),
       );
     },

@@ -1,5 +1,5 @@
 /** Ways to pass an event on to people outside the calendar. */
-import { eventToIcs } from "../../../lib/ics.js";
+import { eventToIcs, type IcsEvent } from "../../../lib/ics.js";
 import type { CalendarEvent } from "./api.js";
 import {
   entriesBetween,
@@ -63,7 +63,7 @@ export function mailtoLink(event: CalendarEvent, link: string | null): string {
     link &&
       `Join the video call: ${link}${
         event.conference === "ROOM"
-          ? "\nYou need no account. Type your name and ask to join."
+          ? "\nYou need no account. Open the link to say if you're coming, and again on the day to join."
           : ""
       }`,
     event.description,
@@ -73,7 +73,7 @@ export function mailtoLink(event: CalendarEvent, link: string | null): string {
   return `mailto:${to}?${bcc}subject=${encodeURIComponent(`Invitation: ${event.title}`)}&body=${encodeURIComponent(body)}`;
 }
 
-export function downloadIcs(event: CalendarEvent, link: string | null): void {
+export function downloadIcs(event: IcsEvent, link: string | null): void {
   const file = eventToIcs(event, { url: link });
   const url = URL.createObjectURL(
     new Blob([file], { type: "text/calendar;charset=utf-8" }),

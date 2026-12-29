@@ -3,6 +3,11 @@
  * Everything that a guest's page asks for goes through here.
  */
 
+import type { Recurrence } from "../../../lib/recurrence.js";
+import type { Response as Answer } from "../../calendar/lib/api.js";
+
+export type { Answer };
+
 /** A meeting as whoever holds its link may see it. */
 export type Card = {
   title: string;
@@ -10,6 +15,16 @@ export type Card = {
   endsAt: string | null;
   /** Then the two are days, given as midnight UTC, and no moments. */
   allDay: boolean;
+  /** Only for a repeating meeting. The timezone moves it with summer time. */
+  repeats?: { every: Recurrence; until: string | null; timezone: string };
+};
+
+/** What this browser has said to the invitation. */
+export type Mine = {
+  name: string;
+  answer: Answer;
+  /** The meeting had another time then. */
+  isOld: boolean;
 };
 
 /** Nobody new comes in, for now or for good. */
@@ -34,7 +49,7 @@ export type GuestRoom = Card & {
   }>;
 };
 
-type ClosedCard = { state: Closed } & Card;
+type ClosedCard = { state: Closed; mine?: Mine } & Card;
 type Refusal<Code extends string> = {
   error: Code;
   /** Seconds, or null when waiting doesn't help. */
@@ -42,9 +57,14 @@ type Refusal<Code extends string> = {
 };
 
 export type Looked =
-  | ({ state: "OPEN" } & Card)
+  | ({ state: "OPEN"; mine?: Mine } & Card)
   | ClosedCard
   | { state: "GONE" };
+export type Answered =
+  | ({ state: Closed | "OPEN"; key: string; mine: Mine } & Card)
+  | ClosedCard
+  | { state: "GONE" }
+  | Refusal<"NAME" | "SLOW_DOWN" | "TOO_MANY">;
 export type Knocked =
   | { state: "WAITING" | "IN"; key: string }
   | ClosedCard
@@ -80,12 +100,34 @@ export class GuestApi {
   /** `base` is the page's own address: the others are below it. */
   constructor(private readonly base: string) {}
 
-  look(link: string): Promise<Looked> {
-    return this.ask("look", { link });
+  /** `key` is that of the answer from this browser, if it has given one. */
+  look(link: string, key: string | null): Promise<Looked> {
+    return this.ask("look", { link, ...(key ? { key } : {}) });
   }
 
-  knock(link: string, name: string, key: string | null): Promise<Knocked> {
-    return this.ask("knock", { link, name, ...(key ? { key } : {}) });
+  /** Without a key it is a new answer, and with one it changes that answer. */
+  answer(
+    link: string,
+    name: string,
+    answer: Answer,
+    key: string | null,
+  ): Promise<Answered> {
+    const said = { link, name, answer };
+    return this.ask("answer", { ...said, ...(key ? { key } : {}) });
+  }
+
+  /** `answerKey` tells the team that this browser was invited. */
+  knock(
+    link: string,
+    name: string,
+    key: string | null,
+    answerKey: string | null,
+  ): Promise<Knocked> {
+    return this.ask("knock", {
+      ...{ link, name },
+      ...(key ? { key } : {}),
+      ...(answerKey ? { answerKey } : {}),
+    });
   }
 
   state(key: string): Promise<Visited> {

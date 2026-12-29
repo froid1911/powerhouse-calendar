@@ -99,6 +99,20 @@ export type RoomGuest = {
   state: "WAITING" | "IN";
   /** Somebody from the team has a name like this. */
   sameName: boolean;
+  /** What they said to the invitation, proved by their browser. */
+  answer?: Response | null;
+  /** The name they said it with, where that is another one. */
+  answeredAs?: string | null;
+};
+
+/** What somebody with the guest link said to the invitation of an event. */
+export type GuestAnswer = {
+  id: string;
+  name: string;
+  answer: Response;
+  sameName: boolean;
+  /** The event had another time then. */
+  isOld: boolean;
 };
 
 export type GuestLink = {
@@ -170,10 +184,11 @@ const ROOM = `
   chat { id authorId authorName text at }
   raisedHands
   callIds { callId id }
-  guests { id name state sameName }
+  guests { id name state sameName answer answeredAs }
 `;
 
 const GUEST_LINK = "path madeBy madeByName";
+const GUEST_ANSWER = "id name answer sameName isOld";
 
 const EVENT_VARIABLES = {
   title: "String",
@@ -615,6 +630,25 @@ export class CalendarApi {
 
   stopGuestLink(roomId: string): Promise<boolean> {
     return this.mutate("calendarStopGuestLink", { roomId }, {}, {}, "");
+  }
+
+  /** What guests said to the invitation. Empty for whoever is no member. */
+  guestAnswers(roomId: string): Promise<GuestAnswer[]> {
+    return this.call(
+      `query($roomId:String!,$actorId:String){ calendarGuestAnswers(roomId:$roomId,actorId:$actorId){ ${GUEST_ANSWER} } }`,
+      { roomId, actorId: this.actorId },
+    );
+  }
+
+  /** Gives the answers that are left. */
+  removeGuestAnswer(roomId: string, answerId: string): Promise<GuestAnswer[]> {
+    return this.mutate(
+      "calendarRemoveGuestAnswer",
+      { roomId },
+      { answerId: "String!" },
+      { answerId },
+      GUEST_ANSWER,
+    );
   }
 
   /** The Switchboard knows its own path, and the browser where it is. */

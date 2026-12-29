@@ -6,11 +6,14 @@ import type { CallEnd } from "../../calendar/lib/livekit.js";
 import type { After } from "./clock.js";
 import {
   NoAnswer,
+  type Answer,
   type Card,
   type Changed,
   type Closed,
   type GuestApi,
   type GuestRoom,
+  type Looked,
+  type Mine,
   type PassGiven,
   type Shut,
   type Visited,
@@ -20,22 +23,31 @@ import { UNDONE } from "./undone.js";
 
 export type View =
   | { at: "loading" }
+  /** It is too early to join. They can say if they are coming. */
+  | { at: "invited"; card: Card }
   /** They can ask to join. */
   | { at: "door"; card: Card }
   /** They were let in before, and come back with a new page. */
   | { at: "welcome"; card: Card }
   | { at: "waiting"; card: Card; teamIsHere: boolean }
-  | { at: "closed"; why: Closed; card: Card; wasIn: boolean }
+  | {
+      at: "closed";
+      why: Exclude<Closed, "EARLY">;
+      card: Card;
+      wasIn: boolean;
+    }
   | { at: "call"; card: Card; room: GuestRoom | null }
   | { at: "left"; why: "YOU" | "TEAM" | "ELSEWHERE" | "LOST"; card: Card }
   | { at: "shut"; why: Shut };
 
 export type VisitState = {
+  /** Their answer to the invitation, as the server has it. */
+  mine: Mine | null;
   view: View;
   /** They asked, and there is no answer yet. */
   asking: boolean;
   /** Why asking didn't work. */
-  problem: "NAME" | "SLOW_DOWN" | "FULL" | "NO_ANSWER" | null;
+  problem: "NAME" | "SLOW_DOWN" | "FULL" | "TOO_MANY" | "NO_ANSWER" | null;
   /** The last question got no answer. It is put again. */
   isOffline: boolean;
 };
@@ -56,7 +68,15 @@ const NO_CARD: Card = {
 export type VisitDeps = {
   api: Pick<
     GuestApi,
-    "look" | "knock" | "state" | "pass" | "leave" | "closing" | "chat" | "hand"
+    | "look"
+    | "answer"
+    | "knock"
+    | "state"
+    | "pass"
+    | "leave"
+    | "closing"
+    | "chat"
+    | "hand"
   >;
   link: string;
   keep: Keep;
@@ -70,11 +90,14 @@ const UNLOADS_WITHIN_MS = 15_000;
 export class Visit {
   private state: VisitState = {
     view: { at: "loading" },
+    mine: null,
     asking: false,
     problem: null,
     isOffline: false,
   };
   private key: string | null;
+  /** Of their answer, which they can only change with it. */
+  private answerKey: string | null;
   private card: Card = NO_CARD;
   /** What they do makes an answer worthless that was asked for before it. */
   private turn = 0;
@@ -89,6 +112,7 @@ export class Visit {
 
   constructor(private readonly deps: VisitDeps) {
     this.key = deps.keep.key();
+    this.answerKey = deps.keep.answerKey();
   }
 
   readonly get = () => this.state;
@@ -163,7 +187,7 @@ export class Visit {
     this.set({ asking: true, problem: null });
     this.deps.keep.setName(name);
     const answer = await this.deps.api
-      .knock(this.deps.link, name, this.key)
+      .knock(this.deps.link, name, this.key, this.answerKey)
       .catch(() => null);
     if (turn !== this.turn) return;
     if (!answer || "error" in answer) {
@@ -187,6 +211,32 @@ export class Visit {
     }
     this.set({ asking: false });
     this.take(answer, false);
+  }
+
+  /** Says to the invitation if they are coming. True once the server has it. */
+  async answer(name: string, said: Answer): Promise<boolean> {
+    if (this.state.asking) return false;
+    this.turn += 1;
+    const { turn } = this;
+    this.set({ asking: true, problem: null });
+    this.deps.keep.setName(name);
+    const given = await this.deps.api
+      .answer(this.deps.link, name, said, this.answerKey)
+      .catch(() => null);
+    this.set({ asking: false });
+    if (given && "key" in given) {
+      this.setAnswerKey(given.key);
+      this.set({ mine: given.mine });
+    }
+    if (turn !== this.turn) return false;
+    // A look that is still on its way knows nothing of this answer.
+    this.turn += 1;
+    if (!given || "error" in given) {
+      this.set({ problem: given?.error ?? "NO_ANSWER" });
+      return false;
+    }
+    this.take(given, false);
+    return "key" in given;
   }
 
   /** Into the call, for somebody who was let in. */
@@ -262,7 +312,7 @@ export class Visit {
     this.isUnloading = true;
     const { at } = this.state.view;
     // Not from a page that isn't in the call: another one may be.
-    if (this.key && (at === "waiting" || at === "closed" || at === "call"))
+    if (this.key && /^(waiting|invited|closed|call)$/.test(at))
       this.deps.api.closing(this.key);
   }
 
@@ -282,10 +332,11 @@ export class Visit {
     const { api, link } = this.deps;
     if (this.state.view.at === "loading") {
       const [looked, visited] = await Promise.all([
-        api.look(link),
+        api.look(link, this.answerKey),
         this.key ? this.stateNow() : null,
       ]);
       if (turn !== this.turn) return;
+      this.heard(looked);
       if ("title" in looked) this.card = cardOf(looked);
       const isDone =
         !visited || visited.state === "LEFT" || visited.state === "GONE";
@@ -293,14 +344,27 @@ export class Visit {
       return this.take(isDone ? looked : visited, false);
     }
     const isInCall = this.state.view.at === "call";
-    const answer = this.key ? await this.stateNow() : await api.look(link);
+    const visited = this.key ? await this.stateNow() : null;
     if (turn !== this.turn) return;
     // An hour of silence, or a link that was made anew.
-    if (!isInCall && this.key && /^(LEFT|GONE)$/.test(answer.state)) {
+    if (!isInCall && visited && /^(LEFT|GONE)$/.test(visited.state)) {
       this.forget();
       return this.askServer(this.turn);
     }
-    this.take(answer, isInCall);
+    // Only a look knows what they said to the invitation.
+    if (visited && visited.state !== "EARLY")
+      return this.take(visited, isInCall);
+    const looked = await api.look(link, this.answerKey);
+    if (turn !== this.turn) return;
+    this.heard(looked);
+    this.take(looked, isInCall);
+  }
+
+  /** A member may have removed their answer, and then its key is worth nothing. */
+  private heard(looked: Looked): void {
+    if (looked.state === "GONE") return;
+    this.set({ mine: looked.mine ?? null });
+    if (!looked.mine && this.answerKey) this.setAnswerKey(null);
   }
 
   private take(
@@ -313,6 +377,11 @@ export class Visit {
     switch (answer.state) {
       case "OPEN":
         return this.show({ at: "door", card });
+      case "EARLY":
+        // What went wrong with an answer stays there while the page asks on.
+        if (view.at !== "invited") return this.show({ at: "invited", card });
+        this.set({ view: { at: "invited", card } });
+        return this.plan();
       case "WAITING":
         return this.show({
           at: "waiting",
@@ -360,6 +429,11 @@ export class Visit {
     this.deps.keep.setKey(key);
   }
 
+  private setAnswerKey(key: string | null): void {
+    this.answerKey = key;
+    this.deps.keep.setAnswerKey(key);
+  }
+
   private forget(): void {
     this.turn += 1;
     this.setKey(null);
@@ -387,6 +461,8 @@ export class Visit {
       case "loading":
       case "waiting":
         return WAITING_MS;
+      case "invited":
+        return this.key ? STAY_LISTED_MS : LOOK_AGAIN_MS;
       case "closed":
         if (view.why === "LOCKED" && this.key) return WAITING_MS;
         return view.why === "LOCKED" || this.key
@@ -414,9 +490,7 @@ export class Visit {
 /** There is nothing to connect to any more. The page says why. */
 export class VisitOver extends Error {}
 
-const cardOf = ({ title, startsAt, endsAt, allDay }: Card): Card => ({
-  title,
-  startsAt,
-  endsAt,
-  allDay,
+const cardOf = ({ title, startsAt, endsAt, allDay, repeats }: Card): Card => ({
+  ...{ title, startsAt, endsAt, allDay },
+  ...(repeats ? { repeats } : {}),
 });

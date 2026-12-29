@@ -106,6 +106,23 @@ export const CalendarGuest = ph.object("CalendarGuestDto", {
     state: ph.String({ required: true }),
     /** Whether the name is like that of somebody from the team. */
     sameName: ph.Boolean({ required: true }),
+    /** What they said to the invitation: YES, MAYBE or NO. While they wait. */
+    answer: ph.String(),
+    /** The name they said it with, where that is another one. */
+    answeredAs: ph.String(),
+  },
+});
+
+export const CalendarGuestAnswer = ph.object("CalendarGuestAnswerDto", {
+  fields: {
+    id: ph.String({ required: true }),
+    name: ph.String({ required: true }),
+    /** YES, MAYBE or NO. */
+    answer: ph.String({ required: true }),
+    /** Whether the name is like that of somebody from the team. */
+    sameName: ph.Boolean({ required: true }),
+    /** Whether the event had another time when they said it. */
+    isOld: ph.Boolean({ required: true }),
   },
 });
 

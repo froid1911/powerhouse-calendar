@@ -53,6 +53,10 @@ function formatter(timezone: string): Intl.DateTimeFormat {
   return created;
 }
 
+/** The timezone as browsers and calendars know it. An unknown one is UTC. */
+export const knownZone = (timezone: string): string =>
+  formatter(timezone).resolvedOptions().timeZone;
+
 export function wallClock(instant: number, timezone: string): Wall {
   const parts: Record<string, number> = {};
   for (const part of formatter(timezone).formatToParts(instant)) {

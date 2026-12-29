@@ -94,6 +94,16 @@ describe("the card of who waits", () => {
     expect(card(guest("Ola", { sameName: true }))).toContain("this name too");
   });
 
+  it("says what this browser answered to the invitation, and as whom", () => {
+    expect(card(guest("Anna", { answer: "YES" }))).toContain(
+      ">Said yes to the invitation<",
+    );
+    expect(
+      card(guest("Ben", { answer: "MAYBE", answeredAs: "Anna" })),
+    ).toContain(">Said maybe to the invitation as Anna<");
+    expect(card(guest("Anna", { answer: null }))).not.toContain("invitation");
+  });
+
   it("leads to the list for several, and lets nobody in by itself", () => {
     const html = card(guest("Anna"), guest("Bo"), guest("Cleo"));
     expect(html).toContain("3 people are waiting");
@@ -125,6 +135,13 @@ describe("the list of people", () => {
     expect(html).toContain("In the call");
     expect(html.match(/>Guest</g)).toHaveLength(1);
     expect(html).toContain("A member has this name too");
+  });
+
+  it("says of who waits what they answered to the invitation", () => {
+    const guests = [guest("Anna", { answer: "NO" }), guest("Bo")];
+    const html = panel("people", { room: { ...room, guests } });
+    expect(html.match(/to the invitation/g)).toHaveLength(1);
+    expect(html).toContain(">Said no to the invitation<");
   });
 
   it("lets a host remove a guest and lower their hand, as with members", () => {

@@ -86,6 +86,7 @@ describe("waiting", () => {
       {
         id: expect.stringMatching(/^g_[\w-]{22}$/) as string,
         ...{ name: "Anna", state: "WAITING", sameName: false },
+        ...{ answer: null, answeredAs: null },
       },
     ]);
   });
@@ -613,7 +614,7 @@ describe("limits", () => {
     };
     openDoor({ post }, {} as Door);
     expect(asked).toEqual(
-      ["look", "knock", "state", "pass", "leave", "chat", "hand"].map(
+      ["look", "answer", "knock", "state", "pass", "leave", "chat", "hand"].map(
         (name) => [
           `call/${name}`,
           { auth: "public", body: "parsed", maxBodyBytes: 4096 },
@@ -646,7 +647,7 @@ describe("a dead link", () => {
       expect(answer.headers.get("cache-control")).toBe("no-store");
       return performance.now() - began;
     };
-    for (const name of ["look", "knock"])
+    for (const name of ["look", "knock", "answer"])
       for (const one of [link, "nonsense"])
         expect(await took(name, { link: one, name: "Anna" })).toBeGreaterThan(
           240,
@@ -1060,10 +1061,10 @@ describe("what it costs", () => {
     });
   });
 
-  it("a member's look at a room: two short lists more", async () => {
+  it("a look by a member: two short lists, and one of who waits", async () => {
     const look = () => world.call("calendarRoom", ADA, room);
     expect(await count(look)).toMatchObject({ reads: 1, sql: 2 });
     await knock();
-    expect(await count(look)).toMatchObject({ reads: 2, sql: 2 });
+    expect(await count(look)).toMatchObject({ reads: 2, sql: 3 });
   });
 });

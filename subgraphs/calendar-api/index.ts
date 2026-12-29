@@ -67,6 +67,7 @@ import {
 import {
   CalendarEventLine,
   CalendarFeatures,
+  CalendarGuestAnswer,
   CalendarGuestLink,
   CalendarRoom,
   CalendarSnapshot,
@@ -783,6 +784,24 @@ export class CalendarApiSubgraph extends Subgraph {
     };
   }
 
+  /** What guests said to an event's invitation. Only members learn of it. */
+  private async guestAnswers(
+    request: Context,
+    args: { roomId: string; actorId?: string | null },
+  ) {
+    const { roomId, caller } = await this.readRoom(request, args);
+    const { read } = request.clients;
+    const [holder] = await this.drivesOf(read, roomId);
+    if (!holder) return [];
+    const driveId = await this.driveId(request, holder, false);
+    const calendar = await this.findCalendar(read, driveId);
+    if (!calendar || !findMember(calendar.state.global, caller)) return [];
+    return this.team.answers({
+      ...{ roomId, driveId },
+      calendar: { id: calendar.header.id, state: calendar.state.global },
+    });
+  }
+
   /** A room as the app gets it. Only members learn of the guests. */
   private async roomFor(
     request: Context,
@@ -837,10 +856,13 @@ export class CalendarApiSubgraph extends Subgraph {
       ],
     };
     if (!isMember) return { ...mixed, guests: [] };
+    const invited = await this.team.invitedOf(guests);
     const names = [...members, ...room.members].map(({ name }) => name);
     return {
       ...mixed,
-      guests: guests.map((guest) => this.team.guestDto(guest, names)),
+      guests: guests.map((guest) =>
+        this.team.guestDto(guest, names, invited.get(guest.id)),
+      ),
     };
   }
 
@@ -925,6 +947,10 @@ export class CalendarApiSubgraph extends Subgraph {
     };
     const calendarType = ph.ref(CalendarSnapshot, { required: true });
     const roomType = ph.ref(CalendarRoom, { required: true });
+    const answersType = ph.list(
+      ph.ref(CalendarGuestAnswer, { required: true }),
+      { required: true },
+    );
     const eventFields = {
       description: ph.String(),
       location: ph.String(),
@@ -1700,6 +1726,25 @@ export class CalendarApiSubgraph extends Subgraph {
           await subgraph.team.stopLink(subgraph.meetingOf(loaded));
           return true;
         },
+      }),
+      schema.query("calendarGuestAnswers", {
+        description:
+          "What people with the guest link said to the invitation. For members, and empty for everybody else.",
+        args: room,
+        type: answersType,
+        resolve: ({ args, request, subgraph }) =>
+          subgraph.guestAnswers(request, args),
+      }),
+      schema.mutation("calendarRemoveGuestAnswer", {
+        description:
+          "Takes one answer off the invitation and gives those that are left. For whoever may edit the event.",
+        args: { ...room, answerId: ph.String({ required: true }) },
+        type: answersType,
+        resolve: async ({ args, request, subgraph }) =>
+          subgraph.team.removeAnswer(
+            subgraph.meetingOf(await subgraph.loadRoom(request, args)),
+            args.answerId,
+          ),
       }),
       schema.mutation("calendarAnswerGuest", {
         description:

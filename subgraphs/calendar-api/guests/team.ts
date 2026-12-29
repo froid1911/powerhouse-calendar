@@ -4,11 +4,13 @@
  */
 import { ForbiddenError } from "@powerhousedao/reactor-api";
 import { GraphQLError } from "graphql";
-import type { Member } from "../access.js";
+import { assertCanEditEvent, type Member } from "../access.js";
 import type { Verdict } from "../call-keeper.js";
 import { identitiesInCall, liveKitConfig, removeFromCall } from "../livekit.js";
 import { tellRoom, type Door, type GuestsDeps } from "./door.js";
+import { endFor, timeOf } from "./invitation.js";
 import {
+  eventOfLink,
   eventOfRoom,
   linkState,
   mayInvite,
@@ -21,13 +23,18 @@ import { isInside, isTeam, isWaiting } from "./present.js";
 import { isGuestId, sealLink } from "./secrets.js";
 import {
   addLink,
+  answeredLinks,
+  answersOfVisits,
+  answersTo,
   cleanUp,
   endVisits,
   iso,
+  KEEP,
   linesIn,
   linkById,
   linkOfRoom,
   move,
+  removeAnswers,
   seen,
   setHand,
   stopLink,
@@ -35,6 +42,8 @@ import {
   visitsIn,
 } from "./store.js";
 import type {
+  Db,
+  GuestAnswer,
   GuestChatLine,
   GuestLink,
   GuestVisit,
@@ -65,6 +74,9 @@ export type Meeting = {
   member: Member | null;
 };
 
+/** Where the event of an invitation stands. */
+type Place = Pick<Meeting, "roomId" | "driveId" | "calendar">;
+
 const badInput = (message: string) =>
   new GraphQLError(message, { extensions: { code: "BAD_USER_INPUT" } });
 
@@ -85,7 +97,11 @@ export class Team {
     const clean = () =>
       this.deps
         .db()
-        .then((db) => cleanUp(db, Date.now()))
+        .then(async (db) => {
+          const now = Date.now();
+          await cleanUp(db, now);
+          await this.forgetAnswers(db, now);
+        })
         .catch((error: unknown) => {
           console.warn("[calendar-api] couldn't delete old guests", error);
         });
@@ -99,6 +115,25 @@ export class Team {
 
   stop(): void {
     clearInterval(this.cleaning);
+  }
+
+  /** 7 days after the meeting. Only its calendar knows when that is. */
+  private async forgetAnswers(db: Db, now: number): Promise<void> {
+    const read = readOnce(this.deps.checks.read);
+    for (const link of await answeredLinks(db))
+      try {
+        const event = await eventOfLink(link, read);
+        const old = (await answersTo(db, link.id)).filter(
+          (answer) => endFor(answer, event) + KEEP < now,
+        );
+        await removeAnswers(
+          db,
+          link.id,
+          old.map(({ id }) => id),
+        );
+      } catch (error) {
+        console.warn("[calendar-api] couldn't delete old answers", error);
+      }
   }
 
   /** The meeting's link, or null when there is none that works. */
@@ -172,7 +207,63 @@ export class Team {
     const link = await linkOfRoom(db, meeting.roomId);
     if (!link) return;
     await stopLink(db, link.id, member.id, Date.now());
+    // Its answers go from the event, also where nobody asked to join yet.
+    tellRoom(link);
     await this.shut(meeting);
+  }
+
+  /** What guests said to the invitation. Nothing once its link is dead. */
+  async answers(place: Place) {
+    const { roomId, driveId, calendar } = place;
+    if (!liveKitConfig().enabled) return [];
+    const db = await this.deps.db();
+    const link = await linkOfRoom(db, roomId);
+    if (link?.drive_id !== driveId || link.calendar_id !== calendar?.id)
+      return [];
+    const answers = await answersTo(db, link.id);
+    if (answers.length === 0) return [];
+    const meeting = await linkState(link, this.deps.checks);
+    if (meeting.state === "GONE" || !meeting.event) return [];
+    const time = timeOf(meeting.event);
+    const names = calendar.state.members.map(({ name }) => name);
+    return answers.map(({ id, name, answer, answered_for }) => ({
+      ...{ id, name, answer },
+      sameName: names.some((one) => isLike(name, one)),
+      isOld: answered_for !== time,
+    }));
+  }
+
+  /** For whoever may edit the event. */
+  async removeAnswer(meeting: Meeting, answerId: string) {
+    const { roomId, driveId, calendar, member } = meeting;
+    const event = calendar && eventOfRoom(calendar.state, roomId);
+    if (!event) throw badInput("This event no longer exists.");
+    assertCanEditEvent(member, event);
+    const db = await this.deps.db();
+    const link = await linkOfRoom(db, roomId);
+    if (link?.drive_id === driveId && link.calendar_id === calendar.id) {
+      await removeAnswers(db, link.id, [answerId]);
+      tellRoom(link);
+    }
+    return this.answers(meeting);
+  }
+
+  /** What those who wait had answered, by their visit. Never throws. */
+  async invitedOf(
+    guests: readonly GuestVisit[],
+  ): Promise<ReadonlyMap<string, GuestAnswer>> {
+    const waiting = guests.filter(({ state }) => state === "WAITING");
+    if (waiting.length === 0) return new Map();
+    try {
+      const answers = await answersOfVisits(
+        await this.deps.db(),
+        waiting.map(({ id }) => id),
+      );
+      return new Map(answers.map((one) => [one.visit_id ?? "", one]));
+    } catch (error) {
+      console.warn("[calendar-api] couldn't read who was invited", error);
+      return new Map();
+    }
   }
 
   /** Those who wait and those in the call. Never throws: a meeting works without. */
@@ -224,12 +315,19 @@ export class Team {
   }
 
   /** `names` are those of the team, whom a stranger could pretend to be. */
-  guestDto(visit: GuestVisit, names: readonly string[]) {
+  guestDto(
+    visit: GuestVisit,
+    names: readonly string[],
+    invited?: Pick<GuestAnswer, "name" | "answer">,
+  ) {
+    const isAnother = invited && invited.name !== visit.name;
     return {
       id: visit.id,
       name: visit.name,
       state: visit.state,
       sameName: names.some((name) => isLike(visit.name, name)),
+      answer: invited?.answer ?? null,
+      answeredAs: isAnother ? invited.name : null,
     };
   }
 

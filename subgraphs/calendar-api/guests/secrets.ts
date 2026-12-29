@@ -1,6 +1,7 @@
 /**
- * What a guest holds: the link, which anybody can pass on, and the key of
- * their visit, which stays in their browser. Neither is ever stored or logged.
+ * What a guest holds: the link, which anybody can pass on, and the keys of
+ * their visit and their answer, which stay in their browser. None of them is
+ * ever stored or logged.
  */
 import {
   createHash,
@@ -28,6 +29,7 @@ function sealOf(id: string): string | null {
 
 export const newLinkId = () => random(12);
 export const newLineId = () => random(16);
+export const newAnswerId = () => `a_${random(16)}`;
 
 export function sealLink(id: string): string | null {
   const seal = sealOf(id);

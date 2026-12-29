@@ -28,7 +28,7 @@ import {
 import { loadLiveKit } from "../calendar/lib/livekit.js";
 import type { Card } from "./lib/guest-api.js";
 import type { Devices } from "./lib/keep.js";
-import { PROBLEMS, type Message } from "./lib/words.js";
+import { keptFor, PROBLEMS, type Message } from "./lib/words.js";
 import type { Visit, VisitState } from "./lib/visit.js";
 import { when } from "./lib/when.js";
 
@@ -85,7 +85,7 @@ function useAwake(on: boolean): void {
 }
 
 /** Moves a screen reader to what is new, once the button they pressed is gone. */
-function Heading({ children }: { children: ReactNode }) {
+export function Heading({ children }: { children: ReactNode }) {
   const ref = useRef<HTMLHeadingElement>(null);
   useEffect(() => ref.current?.focus(), []);
   return (
@@ -99,11 +99,19 @@ function Heading({ children }: { children: ReactNode }) {
   );
 }
 
-function Meeting({ card }: { card: Card }) {
+export function Meeting({
+  card,
+  label = "Video call",
+  children,
+}: {
+  card: Card;
+  label?: string;
+  children?: ReactNode;
+}) {
   const time = when(card);
   return (
     <header>
-      <p className="text-sm font-medium text-(--cal-accent)">Video call</p>
+      <p className="text-sm font-medium text-(--cal-accent)">{label}</p>
       <h1 className="mt-1 text-3xl leading-tight font-medium [overflow-wrap:anywhere] max-md:text-2xl!">
         {card.title || "Meeting"}
       </h1>
@@ -113,6 +121,7 @@ function Meeting({ card }: { card: Card }) {
           {!card.allDay && " your time"}
         </p>
       )}
+      {children}
     </header>
   );
 }
@@ -322,8 +331,11 @@ export function Door({
             )}
             {view.at === "door" && (
               <p className="text-sm text-(--cal-dim)">
-                Somebody from the team lets you in. You need no account. Your
-                name and messages are deleted after 7 days.
+                Somebody from the team lets you in. You need no account.{" "}
+                {state.mine
+                  ? keptFor(view.card) +
+                    " Your messages are deleted after 7 days."
+                  : "Your name and messages are deleted after 7 days."}
               </p>
             )}
           </form>

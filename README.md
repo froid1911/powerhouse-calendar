@@ -16,7 +16,7 @@ A shared team calendar for Powerhouse drives: day, week, month and agenda views,
 2. Open the drive and enter your name. The first person owns the calendar. After that, whoever has write access to the drive can join as a member. Everybody else is added by an owner or admin.
 3. To add somebody yourself, open **Settings** and press **Add member**. Owners and admins can: enter the person's wallet address, a name and a role. If you also manage the drive, they get access to it at once, and removing them takes it back. Otherwise somebody who manages the drive has to do that, and can give the access by adding the same person again. Whoever is removed is also put out of a call that is running.
 4. To let a member into a call, copy the team link from the event or from **Meeting details**. They need access to the drive.
-   For somebody without an account, press **Copy guest link** in the same places. They type a name and ask to join, and anybody in the call lets them in. **Stop** makes the link worthless.
+   For somebody without an account, press **Copy guest link** in the same places, also days ahead. The link is their invitation: they type a name and answer yes, maybe or no, and you see it among the guests of the event. On the day they open the same link and ask to join, and anybody in the call lets them in. **Stop** makes the link worthless and takes its answers off the event.
 5. To show somebody an event, press **Copy a link to this event** on its card and send the link, for example in a chat. It opens the calendar on that day with the event. They need access to the drive, too.
 
 ## Who needs which access to the drive
@@ -59,10 +59,19 @@ For development, copy `.env.example` to `.env` and run `bun run livekit`, which 
 
 Somebody without an account joins one meeting with a link: they type a name, ask, and a member in the call lets them in. Then they have sound, picture, their screen, messages and a raised hand. Two minutes after the last member left, the call ends for them. Their names and messages are deleted after 7 days. Switchboard serves the page at `/api/<package>/call`. Its files come from the package registry that Switchboard installs from (`PH_REGISTRY_URL`, or `packageRegistryUrl` in `powerhouse.config.json`), in the version that is installed. The page may load only this version's files and reach only this Switchboard, the registry and the LiveKit server.
 
+Until 30 minutes before the meeting the page is an invitation. It asks for no camera and no microphone.
+
+- **The answer.** Guests can change it later in the same browser. For a repeating event it counts for all dates. If the time of the event changes, the page asks again, and members see "Answered for the old time" until the guest has answered.
+- **What members see.** The event lists the answers with the mark "Guest". Whoever may edit the event can remove one. When a guest asks to join from the browser they answered in, "Said yes to the invitation" stands below the name. Still, a member lets them in, because links get forwarded.
+- **Their own calendar.** Buttons add the meeting with the guest link to Google Calendar, Outlook or Microsoft 365, or save an `.ics` file for Apple and others. The two from Microsoft take only the next date of a repeating event. Nothing is sent to these companies before the guest presses a button.
+- **How long a name is kept.** Until 7 days after the last date of the event, or after the link was stopped. If the event repeats without an end, until 7 days after the last date the guest answered for or opened the link for.
+
 ## Limits
 
 - The calendar sends no email. For guests outside the calendar it opens a draft in your mail program and offers a calendar file (`.ics`). Both hold the guest link.
 - It doesn't create Google Meet links or sync with Google Calendar. Paste a link into the event instead.
+- A guest link takes 50 answers.
+- An entry that a guest added to their own calendar stays as it is when the event changes. The page then offers to add the new time.
 - Reminders appear while the calendar is open in a browser tab.
 - A change to a repeating event applies to all its repeats.
 - Calls aren't recorded.

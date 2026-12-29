@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState, type ReactNode } from "react";
 import type { CalendarSnapshot, Response } from "../lib/api.js";
+import { ANSWER_LABELS, ANSWER_TEXT, countAnswers } from "../lib/answers.js";
 import {
   callLink,
   downloadIcs,
@@ -8,8 +9,13 @@ import {
   outsideGuests,
 } from "../lib/invite.js";
 import { messageOf } from "../lib/page.js";
+import {
+  useGuestAnswers,
+  type GuestAnswersApi,
+} from "../lib/use-guest-answers.js";
 import { useGuestLink, type GuestLinkApi } from "../lib/use-guest-link.js";
 import { entryWhen, REPEAT_LABELS, type Entry } from "../lib/schedule.js";
+import { GuestAnswerLine } from "./GuestAnswerLine.js";
 import { GuestLink } from "./GuestLink.js";
 import { Icon, type IconName } from "./icons.js";
 import { Avatar, Button, IconButton, useDismiss } from "./ui.js";
@@ -17,17 +23,7 @@ import { Avatar, Button, IconButton, useDismiss } from "./ui.js";
 const WIDTH = 416;
 const GAP = 8;
 
-const ANSWERS: Array<{ value: Response; label: string }> = [
-  { value: "YES", label: "Yes" },
-  { value: "NO", label: "No" },
-  { value: "MAYBE", label: "Maybe" },
-];
-
-const ANSWER_TEXT: Record<Response, string> = {
-  YES: "Coming",
-  NO: "Not coming",
-  MAYBE: "Maybe",
-};
+const ANSWERS: readonly Response[] = ["YES", "NO", "MAYBE"];
 
 function Line({ icon, children }: { icon: IconName; children: ReactNode }) {
   return (
@@ -36,21 +32,6 @@ function Line({ icon, children }: { icon: IconName; children: ReactNode }) {
       <div className="min-w-0 flex-1">{children}</div>
     </div>
   );
-}
-
-function summary(entry: Entry): string {
-  const answers = entry.event.attendees.map((attendee) => attendee.response);
-  const count = (response: Response | null) =>
-    answers.filter((item) => item === response).length;
-  return [
-    [count("YES"), "yes"],
-    [count("NO"), "no"],
-    [count("MAYBE"), "maybe"],
-    [count(null), "waiting"],
-  ]
-    .filter(([amount]) => amount)
-    .map(([amount, label]) => `${amount} ${label}`)
-    .join(", ");
 }
 
 /** The details of an event, next to where the reader clicked. */
@@ -62,6 +43,7 @@ export function EventCard({
   canEdit,
   canAnswer,
   guestApi,
+  answersApi,
   meetingLink,
   eventLink,
   onJoin,
@@ -80,6 +62,8 @@ export function EventCard({
   canAnswer: boolean;
   /** Null for whoever may not invite guests to calls. */
   guestApi: GuestLinkApi | null;
+  /** Null where there are no calls, and so no guest links. */
+  answersApi: GuestAnswersApi | null;
   meetingLink: (roomId: string) => string;
   eventLink: (entry: Entry) => string;
   onJoin: () => void;
@@ -103,6 +87,12 @@ export function EventCard({
       ? event.roomId
       : null;
   const guestLink = useGuestLink(guestApi, guestRoom, notify);
+  const { answers, remove } = useGuestAnswers(
+    answersApi,
+    event.conference === "ROOM" ? event.roomId : null,
+    notify,
+  );
+  const everybody = event.attendees.length + answers.length;
 
   /** The team's link opens nothing for somebody without an account. */
   async function linkForGuests(): Promise<string | null> {
@@ -135,8 +125,9 @@ export function EventCard({
         Math.min(anchor.top, window.innerHeight - card.offsetHeight - GAP),
       ),
     });
-    card.focus();
-  }, [anchor, ref]);
+    if (!card.contains(document.activeElement)) card.focus();
+    // The answers come after the card has opened, and make it longer.
+  }, [anchor, ref, answers.length]);
 
   return (
     <div
@@ -275,11 +266,12 @@ export function EventCard({
         )}
         <Line icon="people">
           <p>
-            {event.attendees.length === 1
-              ? "1 guest"
-              : `${event.attendees.length} guests`}
+            {everybody === 1 ? "1 guest" : everybody + " guests"}
             <span className="block text-xs text-(--cal-dim)">
-              {summary(entry)}
+              {countAnswers([
+                ...event.attendees.map(({ response }) => response),
+                ...answers.map(({ answer }) => answer),
+              ])}
             </span>
           </p>
           <ul className="mt-2 space-y-1.5">
@@ -301,6 +293,13 @@ export function EventCard({
                 </span>
               </li>
             ))}
+            {answers.map((answer) => (
+              <GuestAnswerLine
+                key={answer.id}
+                answer={answer}
+                onRemove={canEdit ? remove : null}
+              />
+            ))}
           </ul>
         </Line>
         {creator && (
@@ -314,13 +313,13 @@ export function EventCard({
           <span className="mr-auto font-medium">Are you coming?</span>
           {ANSWERS.map((answer) => (
             <Button
-              key={answer.value}
-              variant={mine?.response === answer.value ? "soft" : "outline"}
+              key={answer}
+              variant={mine?.response === answer ? "soft" : "outline"}
               className="h-9 px-4"
-              aria-pressed={mine?.response === answer.value}
-              onClick={() => onAnswer(answer.value)}
+              aria-pressed={mine?.response === answer}
+              onClick={() => onAnswer(answer)}
             >
-              {answer.label}
+              {ANSWER_LABELS[answer]}
             </Button>
           ))}
         </footer>

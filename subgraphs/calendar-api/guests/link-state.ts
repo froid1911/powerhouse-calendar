@@ -3,6 +3,11 @@ import type { Context } from "@powerhousedao/reactor-api";
 import type { DocumentOf } from "document-model";
 import { Calendar } from "../../../document-models/calendar/index.js";
 import { MeetingRoom } from "../../../document-models/meeting-room/index.js";
+import {
+  knownZone,
+  type Recurrence,
+  type Repeating,
+} from "../../../lib/recurrence.js";
 import { can } from "../../../lib/schedule.js";
 import { findMember, type Member } from "../access.js";
 import { liveKitConfig } from "../livekit.js";
@@ -31,6 +36,12 @@ export type MeetingCard = {
   endsAt: string | null;
   /** Then the two are days, given as midnight UTC, and no moments. */
   allDay: boolean;
+  /** For the guest's own calendar. The timezone moves it with summer time. */
+  repeats: {
+    every: Recurrence;
+    until: string | null;
+    timezone: string;
+  } | null;
 };
 
 export type LinkState =
@@ -40,6 +51,10 @@ export type LinkState =
       /** Over for good, unless the event is moved. */
       isPast: boolean;
       card: MeetingCard;
+      /** Null for a meeting without one, which has no invitation either. */
+      event: Repeating | null;
+      /** When the date on the card is over. */
+      over: number | null;
       room: RoomState;
       calendar: CalendarState;
     };
@@ -104,6 +119,29 @@ export const eventOfRoom = (
       event.conference === "ROOM",
   );
 
+const repeating = (event: CalendarEvent): Repeating => ({
+  startAt: event.startAt,
+  endAt: event.endAt,
+  allDay: event.allDay,
+  timezone: knownZone(event.timezone ?? "UTC"),
+  recurrence: event.recurrence ?? null,
+  recurrenceUntil: event.recurrenceUntil ?? null,
+});
+
+/** The event of a link, whatever else became of it. Null once it is deleted. */
+export async function eventOfLink(
+  link: Pick<GuestLink, "calendar_id" | "event_id">,
+  read: Pick<Reads, "get">,
+): Promise<Repeating | null> {
+  const calendar = await orMissing(read.get(link.calendar_id));
+  if (!Calendar.utils.isDocumentOfType(calendar) || isDeleted(calendar))
+    return null;
+  const event = calendar.state.global.events.find(
+    ({ id }) => id === link.event_id,
+  );
+  return event ? repeating(event) : null;
+}
+
 /**
  * Asks everything again at each use, since the server reads with its own
  * rights: what stands in the row was true when a member made the link.
@@ -147,22 +185,15 @@ export async function linkState(
   const event = eventOfRoom(calendar, link.room_id);
   if ((event?.id ?? null) !== link.event_id) return GONE;
   const isOld = now >= Date.parse(link.made_at) + MEET_NOW_LASTS;
-  const time = event
-    ? meetingTime(
-        {
-          ...event,
-          timezone: event.timezone ?? "UTC",
-          recurrence: event.recurrence ?? null,
-          recurrenceUntil: event.recurrenceUntil ?? null,
-        },
-        room.endedAt,
-        now,
-      )
+  const planned = event ? repeating(event) : null;
+  const time = planned
+    ? meetingTime(planned, room.endedAt, now)
     : {
         phase: room.endedAt || isOld ? ("OVER" as const) : ("OPEN" as const),
         isPast: isOld,
         startsAt: null,
         endsAt: null,
+        over: null,
       };
   return {
     state: time.phase === "OPEN" && room.locked ? "LOCKED" : time.phase,
@@ -172,7 +203,16 @@ export async function linkState(
       startsAt: time.startsAt,
       endsAt: time.endsAt,
       allDay: event?.allDay ?? false,
+      repeats: planned?.recurrence
+        ? {
+            every: planned.recurrence,
+            until: planned.recurrenceUntil,
+            timezone: planned.timezone,
+          }
+        : null,
     },
+    event: planned,
+    over: time.over,
     room,
     calendar,
   };

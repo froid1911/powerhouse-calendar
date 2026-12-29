@@ -8,6 +8,7 @@ import { messageOfView, PROBLEMS, tabTitle } from "./lib/words.js";
 import type { Visit } from "./lib/visit.js";
 import { Door, MessagePage } from "./Door.js";
 import { GuestCall } from "./GuestCall.js";
+import { Invitation } from "./Invitation.js";
 
 const onVisibility = (listener: () => void) => {
   document.addEventListener("visibilitychange", listener);
@@ -16,16 +17,21 @@ const onVisibility = (listener: () => void) => {
 
 export function GuestPage({
   visit,
+  url,
   keep,
   after,
 }: {
   visit: Visit;
+  /** The whole guest link. */
+  url: string;
   keep: Keep;
   after: After;
 }) {
   const state = useSyncExternalStore(visit.subscribe, visit.get);
-  const { view, isOffline } = state;
-  const [name, setName] = useState(keep.name);
+  const { view, mine, isOffline } = state;
+  const [kept] = useState(keep.name);
+  const [typed, setName] = useState<string | null>(null);
+  const name = typed ?? mine?.name ?? kept;
   /** A reload of the call has no door to choose them at. */
   const [devices, setDevices] = useState<Devices>(
     () => keep.call() ?? { micOn: false, cameraOn: false },
@@ -76,6 +82,15 @@ export function GuestPage({
             if (action === "enter") visit.enter();
             else void visit.ask(name);
           }}
+        />
+      ) : view.at === "invited" ? (
+        <Invitation
+          visit={visit}
+          state={state}
+          card={view.card}
+          url={url}
+          name={name}
+          setName={setName}
         />
       ) : (
         <Door

@@ -1,5 +1,6 @@
 /** Who may do what through the API, now that everybody who reads can ask it. */
 import { describe, expect, it, vi } from "vitest";
+import { Calendar } from "../../document-models/calendar/index.js";
 import {
   ADA,
   GIL,
@@ -11,6 +12,7 @@ import {
   setUpWorld,
   standInLiveKit,
   WIL,
+  type GuestAnswerLine,
 } from "./world.fixture.js";
 
 const drive = { driveId: "drive-1" };
@@ -97,6 +99,8 @@ const COMMANDS: Record<
     may: [OLA, ADA, MEL, GIL, WIL],
     inCall: true,
   },
+  // Below, a guest has answered the invitation to the event of Mel.
+  calendarRemoveGuestAnswer: { args: room, may: [OLA, ADA, MEL] },
   calendarMakeGuestLink: { args: room, may: [OLA, ADA, MEL] },
   calendarStopGuestLink: { args: room, may: [OLA, ADA, MEL] },
   // Below, a guest waits for the answer.
@@ -127,6 +131,25 @@ describe.each(["READ", "WRITE"] as const)("members have %s", (level) => {
         await world.ask("knock", { link, name: "Anna" });
         const { guests } = await world.call("calendarRoom", OLA, room);
         args.guestId = guests[0].id;
+      }
+      if (name === "calendarRemoveGuestAnswer") {
+        const inHours = (hours: number) =>
+          new Date(Date.now() + hours * 3_600_000).toISOString();
+        world.change("cal-1", [
+          Calendar.actions.updateEvent({
+            ...{ id: "evt-mel", conference: "ROOM", roomId: "room-1" },
+            ...{ startAt: inHours(24), endAt: inHours(25) },
+            ...{ updatedAt: inHours(0), allowOverlap: true },
+          }),
+        ]);
+        const link = await world.makeLink(OLA);
+        await world.ask("answer", { link, name: "Anna", answer: "YES" });
+        const answers = await world.call<GuestAnswerLine[]>(
+          "calendarGuestAnswers",
+          OLA,
+          room,
+        );
+        args.answerId = answers[0].id;
       }
       const rows = () => world.guestRows();
       const before = ["cal-1", "room-1"].map(world.stored);

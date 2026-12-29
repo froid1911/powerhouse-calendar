@@ -66,6 +66,7 @@ describe("a link, line by line", () => {
     expect(await look(link)).toEqual({
       ...{ status: 200, state: "OPEN", title: "Planning", allDay: false },
       ...{ startsAt: START, endsAt: "2027-03-02T15:00:00.000Z" },
+      repeats: { every: "WEEKLY", until: null, timezone: "UTC" },
     });
     clock("2027-03-05T12:00:00Z");
     expect(await look(link)).toMatchObject({
