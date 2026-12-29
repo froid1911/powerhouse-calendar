@@ -128,11 +128,7 @@ function UpNext({
   const minutes = Math.ceil((next.start.getTime() - now.getTime()) / 60_000);
   const running = minutes <= 0;
   return (
-    <section
-      data-hue={next.event.color ?? ""}
-      className="relative overflow-hidden rounded-2xl bg-(--cal-surface) p-4 pl-5 text-sm"
-    >
-      <span className="absolute inset-y-0 left-0 w-1.5 bg-(--hue)" />
+    <section className="rounded-2xl bg-(--cal-surface) p-4 text-sm">
       <p
         className={
           running ? "font-medium text-(--cal-now)" : "text-(--cal-dim)"
