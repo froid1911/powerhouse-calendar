@@ -306,10 +306,11 @@ export class Team {
   async end(roomId: string): Promise<void> {
     if (!liveKitConfig().enabled) return;
     const db = await this.deps.db();
-    await endVisits(db, roomId, ["WAITING", ...IN_THIS_CALL]);
-    this.alone.delete(roomId);
+    // First of all, or a guest who asks meanwhile hears that the team just left.
     const link = await linkOfRoom(db, roomId);
     if (link) this.door.forget(link.id);
+    await endVisits(db, roomId, ["WAITING", ...IN_THIS_CALL]);
+    this.alone.delete(roomId);
   }
 
   /** The link is dead or guests aren't wanted: everybody who came by it goes. */

@@ -15,7 +15,8 @@ A shared team calendar for Powerhouse drives: day, week, month and agenda views,
 1. Create a drive with the **Calendar** app on a Switchboard that has this package installed.
 2. Open the drive and enter your name. The first person owns the calendar. After that, whoever has write access to the drive can join as a member. Everybody else is added by an owner or admin.
 3. To add somebody yourself, open **Settings** and press **Add member**. Owners and admins can: enter the person's wallet address, a name and a role. If you also manage the drive, they get access to it at once, and removing them takes it back. Otherwise somebody who manages the drive has to do that, and can give the access by adding the same person again. Whoever is removed is also put out of a call that is running.
-4. To let somebody into a call, copy its link from the event or from **Meeting details**. They need access to the drive.
+4. To let a member into a call, copy the team link from the event or from **Meeting details**. They need access to the drive.
+   For somebody without an account, press **Copy guest link** in the same places. They type a name and ask to join, and anybody in the call lets them in. **Stop** makes the link worthless.
 5. To show somebody an event, press **Copy a link to this event** on its card and send the link, for example in a chat. It opens the calendar on that day with the event. They need access to the drive, too.
 
 ## Who needs which access to the drive
@@ -56,11 +57,11 @@ For development, copy `.env.example` to `.env` and run `bun run livekit`, which 
 
 ## The guests' page
 
-Somebody without an account joins one meeting with a link: they type a name, ask, and a member lets them in. Switchboard serves the page at `/api/<package>/call`. Its files come from the package registry that Switchboard installs from (`PH_REGISTRY_URL`, or `packageRegistryUrl` in `powerhouse.config.json`), in the version that is installed. The page may load only this version's files and reach only this Switchboard, the registry and the LiveKit server.
+Somebody without an account joins one meeting with a link: they type a name, ask, and a member in the call lets them in. Then they have sound, picture, their screen, messages and a raised hand. Two minutes after the last member left, the call ends for them. Their names and messages are deleted after 7 days. Switchboard serves the page at `/api/<package>/call`. Its files come from the package registry that Switchboard installs from (`PH_REGISTRY_URL`, or `packageRegistryUrl` in `powerhouse.config.json`), in the version that is installed. The page may load only this version's files and reach only this Switchboard, the registry and the LiveKit server.
 
 ## Limits
 
-- The calendar sends no email. For guests outside the calendar it opens a draft in your mail program and offers a calendar file (`.ics`).
+- The calendar sends no email. For guests outside the calendar it opens a draft in your mail program and offers a calendar file (`.ics`). Both hold the guest link.
 - It doesn't create Google Meet links or sync with Google Calendar. Paste a link into the event instead.
 - Reminders appear while the calendar is open in a browser tab.
 - A change to a repeating event applies to all its repeats.

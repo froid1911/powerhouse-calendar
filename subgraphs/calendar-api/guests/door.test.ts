@@ -419,6 +419,21 @@ describe("no pass, and out of the call", () => {
     expect(again.key).not.toBe(key);
   });
 
+  it("after End for all, also whoever asks at that very moment", async () => {
+    const { key } = await letIn();
+    // Someone who waits keeps the answer of a moment ago at hand.
+    const bo = await knock("Bo");
+    await state(bo.key);
+    let isEnding = true;
+    const ending = world.call("calendarEndRoom", OLA, room).finally(() => {
+      isEnding = false;
+    });
+    const heard = new Set<unknown>();
+    while (isEnding) heard.add((await state(key)).state);
+    await ending;
+    expect(heard).not.toContain("LEFT");
+  });
+
   it("after an older version ended the call", async () => {
     const { key } = await letIn();
     world.change("room-1", [
