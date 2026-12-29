@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   callMedia,
   connectCall,
+  dismissCallError,
   getCall,
   leaveCall,
   nameCallIds,
@@ -47,6 +48,7 @@ class FakeRoom {
     identity: "me",
     videoTrackPublications: this.publications,
     isMicrophoneEnabled: false,
+    isScreenShareEnabled: false,
     getTrackPublication: (source: string) => this.publications.get(source),
     createTracks: vi.fn(async (options: { video?: object; audio?: object }) => [
       new Track(!!options.video),
@@ -74,7 +76,10 @@ vi.mock("livekit-client", () => ({
   Room: FakeRoom,
   RoomEvent: new Proxy({}, { get: (_, key) => key }),
   Track: { Kind: { Audio: "audio" } },
-  DisconnectReason: {},
+  DisconnectReason: {
+    ...{ DUPLICATE_IDENTITY: 2, PARTICIPANT_REMOVED: 4, ROOM_DELETED: 5 },
+    ROOM_CLOSED: 10,
+  },
   VideoQuality: { HIGH: 2, LOW: 0 },
 }));
 const denied = Object.assign(new Error(), { name: "NotAllowedError" });
@@ -362,4 +367,160 @@ it("shows people by their own ids, also when the meeting names them late", async
   nameCallIds([]);
   room.handlers.get("ParticipantConnected")?.();
   expect(ids()).toEqual(["0xme", "0xmel", "0xada"]);
+});
+
+describe("a room that closes while the call goes on", () => {
+  const refused = new Error("Join the meeting first.");
+  const start = async (micOn = false, cameraOn = false) => {
+    await connectCall({
+      ...{ pass, micOn, cameraOn, roomId: "a", title: "Meeting" },
+      onPageClose: () => {},
+      isOver: (error) => error === refused,
+    });
+    return FakeRoom.all.at(-1)!;
+  };
+  const close = (room: FakeRoom, reason = 5) =>
+    room.handlers.get("Disconnected")!(reason);
+
+  it.each([5, 10])(
+    "is a move, with microphone and camera as they were (%i)",
+    async (reason) => {
+      const room = await start(true, true);
+      close(room, reason);
+      expect(getCall()).toMatchObject({
+        ...{ status: "reconnecting", moving: true, end: null },
+        ...{ micOn: true, cameraOn: true, people: [] },
+      });
+      await advance(500);
+      const next = FakeRoom.all[1];
+      expect(next.connect).toHaveBeenCalledWith("fake", "2", expect.anything());
+      expect(getCall()).toMatchObject({
+        ...{ status: "connected", moving: false, end: null, error: null },
+        ...{ micOn: true, cameraOn: true },
+      });
+      expect([...next.publications.keys()].sort()).toEqual([
+        ...["camera", "microphone"],
+      ]);
+      expect(next.localParticipant.setMicrophoneEnabled).not.toHaveBeenCalled();
+    },
+  );
+
+  it("leaves off what was off, or was switched off meanwhile", async () => {
+    const room = await start(true, false);
+    close(room);
+    await setMicrophone(false);
+    await advance(500);
+    expect(getCall()).toMatchObject({ status: "connected", micOn: false });
+    expect(FakeRoom.all[1].localParticipant.createTracks).not.toBeCalled();
+  });
+
+  it("asks for a screen again that was shared until then", async () => {
+    const unshare = (room: FakeRoom) =>
+      room.handlers.get("LocalTrackUnpublished")!({ source: "screen_share" });
+    const room = await start();
+    unshare(room);
+    close(room);
+    await advance(500);
+    expect(getCall()).toMatchObject({ status: "connected", screenOn: false });
+    expect(getCall().error).toContain("Share your screen again");
+    dismissCallError();
+    // One that they stopped themselves is nobody's loss.
+    unshare(FakeRoom.all[1]);
+    await advance(1000);
+    close(FakeRoom.all[1]);
+    await advance(1500);
+    expect(getCall()).toMatchObject({ status: "connected", error: null });
+  });
+
+  it("is the end when the server gives no pass any more", async () => {
+    const room = await start(true);
+    pass.mockRejectedValueOnce(refused);
+    close(room);
+    await advance(500);
+    expect(getCall()).toMatchObject({
+      ...{ status: "idle", end: "ended", roomId: "a", moving: false },
+    });
+    await advance(60_000);
+    expect(pass).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks again with growing pauses while the server is silent", async () => {
+    const room = await start();
+    pass.mockRejectedValueOnce(new Error("silence"));
+    pass.mockRejectedValueOnce(new Error("silence"));
+    close(room);
+    await advance(500 + 1500);
+    expect(getCall().status).toBe("reconnecting");
+    await advance(4000);
+    expect(getCall()).toMatchObject({ status: "connected", end: null });
+  });
+
+  it("says that the connection was lost when it stays silent", async () => {
+    const room = await start();
+    for (let at = 0; at < 4; at += 1)
+      pass.mockRejectedValueOnce(new Error("silence"));
+    close(room);
+    await advance(60_000);
+    expect(getCall()).toMatchObject({ status: "idle", end: "lost" });
+    expect(pass).toHaveBeenCalledTimes(5);
+  });
+
+  it("is no loop, and a call that settled moves again", async () => {
+    let room = await start();
+    for (const pause of [500, 1500, 4000, 8000]) {
+      close(room);
+      await advance(pause);
+      expect(getCall().status).toBe("connected");
+      room = FakeRoom.all.at(-1)!;
+    }
+    await advance(61_000);
+    for (const pause of [500, 1500, 4000, 8000]) {
+      close(room);
+      await advance(pause);
+      room = FakeRoom.all.at(-1)!;
+    }
+    close(room);
+    expect(getCall()).toMatchObject({ status: "idle", end: "ended" });
+    await advance(60_000);
+    expect(FakeRoom.all).toHaveLength(9);
+  });
+
+  it("follows nobody who left meanwhile", async () => {
+    const room = await start(true);
+    close(room);
+    await leaveCall();
+    await advance(60_000);
+    expect(getCall()).toMatchObject({ status: "idle", end: null });
+    expect(pass).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [4, "removed"],
+    [2, "elsewhere"],
+    [undefined, "lost"],
+  ])("is not what happened with reason %s: %s", async (reason, end) => {
+    const room = await start();
+    room.handlers.get("Disconnected")!(reason);
+    await advance(60_000);
+    expect(getCall()).toMatchObject({ status: "idle", end });
+    expect(pass).toHaveBeenCalledTimes(1);
+  });
+});
+
+it("shows at most 5 reactions a second from one sender", async () => {
+  const room = await join();
+  const react = (identity: string) =>
+    room.handlers.get("DataReceived")!(
+      new TextEncoder().encode("🎉"),
+      { identity, name: identity },
+      undefined,
+      "calendar-reaction",
+    );
+  const shown = () => getCall().reactions.map(({ name }) => name);
+  for (let at = 0; at < 50; at += 1) react("g_1");
+  react("m_2");
+  expect(shown()).toEqual([...Array<string>(5).fill("g_1"), "m_2"]);
+  await advance(1000);
+  react("g_1");
+  expect(shown()).toHaveLength(7);
 });

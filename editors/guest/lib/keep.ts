@@ -3,6 +3,8 @@
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 const PREFIX = "calendar:guest";
+/** Somebody else may sit at this computer by then. */
+const NAME_KEPT_MS = 7 * 24 * 60 * 60_000;
 
 function safely<T>(run: () => T): T | null {
   try {
@@ -34,12 +36,31 @@ export function keepFor(
     safely(() =>
       value === null ? store?.removeItem(name) : store?.setItem(name, value),
     );
+  /** One that was last used 7 days ago, or nobody knows when, is deleted. */
+  const readName = (): string => {
+    const kept = safely(
+      () =>
+        JSON.parse(read(local, `${PREFIX}:name`) ?? "null") as {
+          name?: unknown;
+          at?: unknown;
+        } | null,
+    );
+    if (
+      typeof kept?.name === "string" &&
+      typeof kept.at === "number" &&
+      Date.now() - kept.at < NAME_KEPT_MS
+    )
+      return kept.name;
+    write(local, `${PREFIX}:name`, null);
+    return "";
+  };
   return {
     /** The key of the visit: with it nobody has to let them in again. */
     key: () => read(local, visit),
     setKey: (key: string | null) => write(local, visit, key),
-    name: () => read(local, `${PREFIX}:name`) ?? "",
-    setName: (name: string) => write(local, `${PREFIX}:name`, name),
+    name: readName,
+    setName: (name: string) =>
+      write(local, `${PREFIX}:name`, JSON.stringify({ name, at: Date.now() })),
     /** Set while this tab is in the call, so that a reload goes back into it. */
     call: (): Devices | null =>
       safely(() => JSON.parse(read(tab, inCall) ?? "null") as Devices | null),

@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { isWallet, sameId } from "../../lib/address.js";
-import { NEWS_TOPIC } from "../../lib/call-guests.js";
+import { isGuest, NEWS_TOPIC } from "../../lib/call-guests.js";
 
 type Grant = Record<string, string | boolean | readonly string[]>;
 
@@ -134,7 +134,12 @@ export const isPerson = (identity: string, room: string, personId: string) =>
  * so a LiveKit that can't be reached is logged and doesn't fail the request.
  */
 async function roomService(
-  method: "RemoveParticipant" | "DeleteRoom" | "ListParticipants" | "SendData",
+  method:
+    | "RemoveParticipant"
+    | "DeleteRoom"
+    | "ListParticipants"
+    | "ListRooms"
+    | "SendData",
   room: string,
   body: Record<string, string | readonly string[]>,
 ): Promise<unknown> {
@@ -145,7 +150,7 @@ async function roomService(
     apiSecret: config.apiSecret,
     identity: "calendar-api",
     expiresInSeconds: 60,
-    video: { room, roomAdmin: true, roomCreate: true },
+    video: { room, roomAdmin: true, roomCreate: true, roomList: true },
   });
   const base = config.url.replace(/^ws/, "http").replace(/\/$/, "");
   try {
@@ -173,20 +178,32 @@ async function roomService(
   return null;
 }
 
+/**
+ * Says whether they are gone now. A LiveKit with `token_revocation` also takes
+ * back the passes of a guest, up to those of the next seconds: a guest who asks
+ * again is somebody new. A member keeps one identity, so theirs stay.
+ */
 export async function removeFromCall(
   room: string,
   identity: string,
-): Promise<void> {
-  await roomService("RemoveParticipant", room, { room, identity });
+): Promise<boolean> {
+  const until = Math.floor(Date.now() / 1000) + 30;
+  const answer = await roomService("RemoveParticipant", room, {
+    room,
+    identity,
+    ...(isGuest(identity) ? { revoke_token_ts: String(until) } : {}),
+  });
+  return answer !== null;
 }
 
-/** Puts a person out, also one who came in with 1.0.9. */
+/** Puts a person out of `room`, also one who came in with 1.0.9. */
 export async function removePersonFromCall(
   room: string,
+  roomId: string,
   personId: string,
 ): Promise<void> {
   await Promise.all(
-    [callId(room, personId), personId].map((identity) =>
+    [callId(roomId, personId), personId].map((identity) =>
       removeFromCall(room, identity),
     ),
   );
@@ -206,6 +223,17 @@ export async function identitiesInCall(room: string): Promise<string[] | null> {
 
 export async function endCall(room: string): Promise<void> {
   await roomService("DeleteRoom", room, { room });
+}
+
+/** Which of these rooms are there right now. */
+export async function openRooms(names: readonly string[]): Promise<string[]> {
+  const answer = (await roomService("ListRooms", "", { names })) as {
+    rooms?: Array<{ name?: string }>;
+  } | null;
+  // Looked at again, as all that this gives is closed.
+  return names.filter((name) =>
+    answer?.rooms?.some((room) => room.name === name),
+  );
 }
 
 /** Tells these that something changed, and not what: they ask for it. */

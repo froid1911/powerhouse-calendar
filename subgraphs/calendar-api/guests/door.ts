@@ -16,6 +16,7 @@ import {
   removeFromCall,
   signGuestPass,
 } from "../livekit.js";
+import type { CallRooms } from "../call-rooms.js";
 import { linkState, type LinkChecks, type LinkState } from "./link-state.js";
 import { cleanName, cleanText, freeName, memberName } from "./names.js";
 import { News } from "./news.js";
@@ -45,8 +46,12 @@ export type GuestsDeps = {
   checks: LinkChecks;
   /** The guests' page on this Switchboard, such as `/api/…/call`. */
   path: () => string;
-  /** Has somebody look every 20 seconds who is in this room. */
-  watch: (roomId: string) => void;
+  /** The LiveKit room of each meeting. */
+  rooms: CallRooms;
+  /** Has somebody look every 20 seconds who is in this room, or very soon. */
+  watch: (roomId: string, isSoon?: boolean) => void;
+  /** Has the rooms closed again that were given up. */
+  watchOld: () => void;
 };
 
 export type Reply = {
@@ -61,6 +66,8 @@ const TEN_MINUTES = 600_000;
 const MOST_WAITING = 10;
 /** One answer about the meeting serves everybody who waits, for so long. */
 const SHARED_FOR = 5000;
+/** And one everybody who is in the call. */
+const SHARED_INSIDE_FOR = 1000;
 const SEEN_EVERY = 5000;
 const PASS_SECONDS = 120;
 const MOST_LINES = 200;
@@ -81,6 +88,12 @@ const refuse = (
 const slowDown = () =>
   refuse(429, "SLOW_DOWN", "That was too often. Wait a few minutes.", {
     retryAfter: 120,
+  });
+
+const tooFast = (state?: string) =>
+  refuse(429, "TOO_FAST", "That was too fast. Wait a moment.", {
+    state,
+    retryAfter: 10,
   });
 
 export const tryAgain = () =>
@@ -112,6 +125,37 @@ export function tellRoom(link: Pick<GuestLink, "drive_id" | "room_id">): void {
 /** What the waiting are told. It names nobody. */
 type Hall = { link: LinkState; teamIsHere: boolean };
 
+/** One answer for all who ask within `ms`. One that failed is not kept. */
+class Shared<Answer> {
+  private readonly kept = new Map<
+    string,
+    { at: number; answer: Promise<Answer> }
+  >();
+
+  constructor(private readonly ms: number) {}
+
+  get(id: string, ask: (now: number) => Promise<Answer>): Promise<Answer> {
+    const now = Date.now();
+    for (const [one, { at }] of this.kept)
+      if (now - at >= this.ms) this.kept.delete(one);
+    const known = this.kept.get(id);
+    if (known) return known.answer;
+    const mine = { at: now, answer: ask(now) };
+    this.kept.set(id, mine);
+    mine.answer.catch(() => {
+      if (this.kept.get(id) === mine) this.kept.delete(id);
+    });
+    return mine.answer;
+  }
+
+  forget(id: string): void {
+    this.kept.delete(id);
+  }
+}
+
+/** What the server has to ask for a guest who is let in. */
+type Inside = { meeting: LinkState; identities: readonly string[] | null };
+
 /** A guest who is in the call right now, and all that was asked to know it. */
 type Present = {
   db: Db;
@@ -123,27 +167,43 @@ type Present = {
 };
 
 export class Door {
+  /**
+   * For each link by itself: behind one proxy, everybody has one address, and
+   * the guests of one meeting would shut out those of all others.
+   */
   private readonly byAddress = new Pace(20, TEN_MINUTES);
   private readonly byLink = new Pace(30, TEN_MINUTES);
   private readonly byVisit = new Pace(30, 60_000);
+  /** A page asks once a minute, and after each piece of news. */
+  private readonly states = new Pace(120, 60_000);
   private readonly lines = new Pace(10, 10_000);
   private readonly manyLines = new Pace(150, TEN_MINUTES);
   private readonly hands = new Pace(10, 10_000);
   /** For the guests in a call. The team's pages have the bus. */
-  readonly news = new News();
-  private readonly halls = new Map<
-    string,
-    { at: number; hall: Promise<Hall> }
-  >();
+  private readonly news: News;
+  private readonly halls = new Shared<Hall>(SHARED_FOR);
+  private readonly insides = new Shared<Inside>(SHARED_INSIDE_FOR);
   private readonly looks = new Map<string, Promise<LinkState>>();
   /** Visits whose page has closed, until they count as left. */
   private readonly closing = new Map<string, ReturnType<typeof setTimeout>>();
 
-  constructor(private readonly deps: GuestsDeps) {}
+  constructor(private readonly deps: GuestsDeps) {
+    this.news = new News(deps.rooms);
+  }
 
   /** Something was changed here, so nobody gets an answer from before. */
   forget(linkId: string): void {
-    this.halls.delete(linkId);
+    this.halls.forget(linkId);
+    this.insides.forget(linkId);
+  }
+
+  /** Has these guests ask for the room again, which is not as it was. */
+  tell(roomId: string, guests: readonly GuestVisit[]): void {
+    for (const { link_id } of guests) this.insides.forget(link_id);
+    this.news.tell(
+      roomId,
+      guests.map(({ id }) => id),
+    );
   }
 
   stop(): void {
@@ -185,7 +245,7 @@ export class Door {
     if (!link || link.stopped_at) return GONE;
     const now = Date.now();
     const inPace =
-      (address === null || this.byAddress.allows(address, now)) &&
+      (address === null || this.byAddress.allows(`${address} ${id}`, now)) &&
       this.byLink.allows(id, now);
     if (!inPace) {
       const { link: known } = await this.hall(link);
@@ -248,6 +308,7 @@ export class Door {
     this.isHere(visit.id);
     const now = Date.now();
     const state = stateOf(visit, now);
+    if (!this.states.allows(visit.id, now)) return tooFast();
     if (state === "REFUSED" || state === "REMOVED")
       return { status: 200, body: { state } };
     if (state !== "LEFT" && now - Date.parse(visit.seen_at) >= SEEN_EVERY)
@@ -283,7 +344,8 @@ export class Door {
     if (meeting.state === "GONE") return GONE;
     if (meeting.room.endedAt)
       return { status: 409, body: { ...told(meeting), state: "OVER" } };
-    const identities = await identitiesInCall(link.room_id);
+    const { name, spent } = await this.deps.rooms.now(link.room_id);
+    const identities = await identitiesInCall(name);
     if (!identities) return tryAgain();
     // LiveKit would tell a guest the address of whoever came with 1.0.9.
     if (!identities.some(isTeam) || identities.some(isWallet))
@@ -291,7 +353,14 @@ export class Door {
         state,
         retryAfter: 3,
       });
-    await seen(db, visit.id, now);
+    // After the name of the room: whoever is put out while this runs gets no
+    // pass for the room that comes after it.
+    const isIn = await move(db, visit.id, ["IN"], {
+      state: "IN",
+      seen_at: iso(now),
+    });
+    if (!isIn) return tryAgain();
+    if (!spent) await this.deps.rooms.spend(link.room_id, name);
     this.deps.watch(link.room_id);
     return {
       status: 200,
@@ -302,7 +371,7 @@ export class Door {
           apiSecret,
           identity: visit.id,
           name: guestName(visit.name),
-          room: link.room_id,
+          room: name,
           expiresInSeconds: PASS_SECONDS,
         }),
         expiresInSeconds: PASS_SECONDS,
@@ -358,14 +427,10 @@ export class Door {
     const now = Date.now();
     const state = stateOf(visit, now);
     if (state !== "IN") return { status: 409, body: { state } };
-    if (!inPace(visit.id, now))
-      return refuse(429, "TOO_FAST", "That was too fast. Wait a moment.", {
-        state,
-        retryAfter: 10,
-      });
+    if (!inPace(visit.id, now)) return tooFast(state);
     const [meeting, identities] = await Promise.all([
       linkState(link, this.deps.checks, now),
-      identitiesInCall(link.room_id),
+      this.deps.rooms.identities(link.room_id),
     ]);
     if (meeting.state === "GONE") return GONE;
     if (meeting.room.endedAt)
@@ -384,9 +449,9 @@ export class Door {
     const { visit, link } = at;
     const { reply, guests } = await this.roomNow(at);
     tellRoom(link);
-    this.news.tell(
+    this.tell(
       link.room_id,
-      guests.map(({ id }) => id).filter((id) => id !== visit.id),
+      guests.filter(({ id }) => id !== visit.id),
     );
     return reply;
   }
@@ -402,9 +467,13 @@ export class Door {
     const { visit, link } = found;
     this.isHere(visit.id);
     if (input.closing === true) {
+      // Put back, so that the next sign of them is noted at every server.
+      const at = Date.now() - SEEN_EVERY;
+      await seen(db, visit.id, at);
+      const last = { ...visit, seen_at: iso(at) };
       const timer = setTimeout(() => {
         this.closing.delete(visit.id);
-        this.goodbyeIfGone(db, visit, link).catch(() => {
+        this.goodbyeIfGone(db, last, link).catch(() => {
           console.warn("[calendar-api] couldn't note that a guest left");
         });
       }, COMES_BACK);
@@ -435,25 +504,18 @@ export class Door {
     });
     if (!left) return;
     tellRoom(link);
-    await removeFromCall(link.room_id, visit.id);
+    const { name } = await this.deps.rooms.now(link.room_id);
+    await removeFromCall(name, visit.id);
   }
 
   private hall(link: GuestLink): Promise<Hall> {
-    const now = Date.now();
-    const kept = this.halls.get(link.id);
-    if (kept && now - kept.at < SHARED_FOR) return kept.hall;
-    const hall = Promise.all([
-      linkState(link, this.deps.checks, now),
-      identitiesInCall(link.room_id),
-    ]).then(([state, identities]) => ({
-      link: state,
-      teamIsHere: identities?.some(isTeam) ?? false,
-    }));
-    for (const [id, { at }] of this.halls)
-      if (now - at >= SHARED_FOR) this.halls.delete(id);
-    this.halls.set(link.id, { at: now, hall });
-    hall.catch(() => this.halls.delete(link.id));
-    return hall;
+    return this.halls.get(link.id, async (now) => {
+      const [state, identities] = await Promise.all([
+        linkState(link, this.deps.checks, now),
+        this.deps.rooms.identities(link.room_id),
+      ]);
+      return { link: state, teamIsHere: identities?.some(isTeam) ?? false };
+    });
   }
 
   private async inside(
@@ -462,11 +524,22 @@ export class Door {
     link: GuestLink,
     now: number,
   ): Promise<Reply> {
-    const meeting = await linkState(link, this.deps.checks, now);
+    const { meeting, identities } = await this.insides.get(
+      link.id,
+      async (at) => {
+        const meeting = await linkState(link, this.deps.checks, at);
+        const isOn = meeting.state !== "GONE" && !meeting.room.endedAt;
+        return {
+          meeting,
+          identities: isOn
+            ? await this.deps.rooms.identities(link.room_id)
+            : null,
+        };
+      },
+    );
     if (meeting.state === "GONE") return GONE;
     if (meeting.room.endedAt)
       return { status: 200, body: { ...told(meeting), state: "OVER" } };
-    const identities = await identitiesInCall(link.room_id);
     const at = { db, visit, link, meeting, identities, now };
     return (await this.roomNow(at)).reply;
   }

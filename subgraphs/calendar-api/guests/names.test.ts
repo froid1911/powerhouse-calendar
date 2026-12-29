@@ -47,7 +47,16 @@ describe("a name that somebody types", () => {
 
   it.each([
     ["frank", "Frank Miller", true],
-    ["Frank Miller", "Frank", false],
+    ["Frank Miller", "Frank", true],
+    ["Olive M.", "Olive", true],
+    ["Olive M.", "Olive Miller", true],
+    ["Olive (Powerhouse)", "Olive", true],
+    ["Olive – host", "Olive", true],
+    ["Miller, Olive (Powerhouse)", "Olive Miller", true],
+    ["Olive Smith", "Olive Miller", false],
+    ["Olive S.", "Olive Miller", false],
+    ["O. M.", "Olive Miller", false],
+    ["Anna", "🎉", false],
     ["Fr\u0430nk", "Frank", true],
     ["Fránk", "Frank", true],
     ["Frank.Miller", "Frank Miller", true],

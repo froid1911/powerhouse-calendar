@@ -103,7 +103,7 @@ const codeOf = (error: unknown): string => {
 };
 
 /** Waits, but not for somebody who left meanwhile. */
-const sleep = (ms: number, left: AbortSignal) =>
+export const sleep = (ms: number, left: AbortSignal) =>
   new Promise<void>((resolve) => {
     const timer = setTimeout(resolve, ms);
     left.addEventListener("abort", () => (clearTimeout(timer), resolve()), {

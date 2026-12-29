@@ -88,8 +88,13 @@ export class GuestApi {
     return this.ask("knock", { link, name, ...(key ? { key } : {}) });
   }
 
-  state(key: string): Promise<Visited> {
-    return this.ask("state", { key });
+  /** A page that asked too often heard nothing new, and asks again later. */
+  async state(key: string): Promise<Visited> {
+    const answer = await this.ask<Visited | Refusal<"TOO_FAST">>("state", {
+      key,
+    });
+    if ("error" in answer) throw new NoAnswer();
+    return answer;
   }
 
   pass(key: string): Promise<PassGiven> {

@@ -81,6 +81,7 @@ export function GuestCall({
       // The page itself says so, also while they wait.
       onPageClose: () => undefined,
       onNews: visit.news,
+      isOver: (error) => error instanceof VisitOver,
     }).catch((error: unknown) => {
       const isOver =
         error instanceof CallCancelled || error instanceof VisitOver;

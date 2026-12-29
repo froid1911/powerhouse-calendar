@@ -95,3 +95,14 @@ it("says that the page closes even when it is gone at once", () => {
     init: { keepalive: true },
   });
 });
+
+it("takes no view from a server that says it was asked too often", async () => {
+  answer = () =>
+    Response.json(
+      { error: "TOO_FAST", message: "…" },
+      { status: 429, headers: { "retry-after": "10" } },
+    );
+  await expect(api.state("k")).rejects.toBeInstanceOf(NoAnswer);
+  // Whoever writes is told so.
+  expect(await api.chat("k", "Hello")).toMatchObject({ error: "TOO_FAST" });
+});

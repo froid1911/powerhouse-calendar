@@ -58,14 +58,21 @@ const fold = (name: string) =>
 const words = (name: string): string[] =>
   fold(name).match(/[\p{L}\p{N}]+/gu) ?? [];
 
-/** Whether a member could be meant: "frank" is like "Frank Miller". */
+/**
+ * Whether a member could be meant: "frank" is like "Frank Miller", and so are
+ * "Frank M." and "Frank Miller (Acme)".
+ */
 export function isLike(guest: string, member: string): boolean {
   const theirs = words(member);
   const all = words(guest);
+  if (all.length === 0 || theirs.length === 0) return false;
+  const isWord = (word: string) => theirs.includes(word);
+  const isInitial = (word: string) =>
+    word.length === 1 && theirs.some((one) => one.startsWith(word));
   return (
-    all.length > 0 &&
-    (all.join("") === theirs.join("") ||
-      all.every((word) => theirs.includes(word)))
+    all.join("") === theirs.join("") ||
+    theirs.every((word) => all.includes(word)) ||
+    (all.some(isWord) && all.every((word) => isWord(word) || isInitial(word)))
   );
 }
 

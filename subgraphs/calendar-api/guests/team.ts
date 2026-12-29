@@ -33,6 +33,7 @@ import {
   setHand,
   stopLink,
   unfinishedRooms,
+  visitById,
   visitsIn,
 } from "./store.js";
 import type {
@@ -47,6 +48,8 @@ const MOST_GUESTS = 10;
 /** Without anybody from the team for so long, the call is over for guests. */
 const ALONE_FOR = 120_000;
 const CLEAN_EVERY = 3_600_000;
+/** After a first look that failed, such as one without the database. */
+const START_AGAIN = 30_000;
 const NOTE_EVERY = 600_000;
 /** A page in the background may ask only once a minute. */
 const STILL_THERE = 90_000;
@@ -69,6 +72,11 @@ export type Meeting = {
 
 const badInput = (message: string) =>
   new GraphQLError(message, { extensions: { code: "BAD_USER_INPUT" } });
+const NOT_WAITING = "They aren't waiting any more.";
+
+/** Whoever may have a pass, though LiveKit may not list them right now. */
+const letInOf = (visits: readonly GuestVisit[]) =>
+  visits.filter(({ let_in_at }) => let_in_at).map(({ id }) => id);
 
 export class Team {
   /** Since when a room with guests is without anybody from the team. */
@@ -76,6 +84,8 @@ export class Team {
   /** Who was there when the pages were last told. */
   private readonly told = new Map<string, string>();
   private cleaning: ReturnType<typeof setInterval> | undefined;
+  private starting: ReturnType<typeof setTimeout> | undefined;
+  private isStopped = false;
 
   constructor(
     private readonly deps: GuestsDeps,
@@ -84,23 +94,64 @@ export class Team {
 
   /** Takes up what an earlier server left, and cleans up from now on. */
   async start(): Promise<void> {
-    const clean = () =>
-      this.deps
-        .db()
-        .then((db) => cleanUp(db, Date.now()))
-        .catch((error: unknown) => {
-          console.warn("[calendar-api] couldn't delete old guests", error);
-        });
-    this.cleaning = setInterval(() => void clean(), CLEAN_EVERY);
+    this.cleaning = setInterval(() => void this.clean(), CLEAN_EVERY);
     this.cleaning.unref();
-    await clean();
-    const db = await this.deps.db();
-    for (const roomId of await unfinishedRooms(db, Date.now()))
-      this.deps.watch(roomId);
+    await this.clean();
+    await this.takeUp();
+  }
+
+  private async clean(): Promise<void> {
+    const now = Date.now();
+    try {
+      await cleanUp(await this.deps.db(), now);
+      await this.deps.rooms.cleanUp(now);
+    } catch (error) {
+      console.warn("[calendar-api] old guests could not be deleted", error);
+    }
+    // Another server may have given rooms up and be gone since.
+    this.deps.watchOld();
+  }
+
+  /** Tried again until it works, or nobody would look after those calls. */
+  private async takeUp(): Promise<void> {
+    try {
+      const rooms = await unfinishedRooms(await this.deps.db(), Date.now());
+      for (const roomId of rooms) this.deps.watch(roomId);
+    } catch (error) {
+      console.warn("[calendar-api] running calls could not be found", error);
+      if (this.isStopped) return;
+      this.starting = setTimeout(() => void this.takeUp(), START_AGAIN);
+      this.starting.unref();
+    }
   }
 
   stop(): void {
+    this.isStopped = true;
     clearInterval(this.cleaning);
+    clearTimeout(this.starting);
+  }
+
+  /**
+   * The LiveKit room for somebody of the team who comes in. One that guests
+   * had passes for is used for one call only: their pass may still open it.
+   */
+  async enter(roomId: string): Promise<string> {
+    const { rooms } = this.deps;
+    const { name, spent } = await rooms.now(roomId);
+    if (!spent) return name;
+    const identities = await identitiesInCall(name);
+    if (!identities || identities.some(isTeam)) return name;
+    const guests = identities.filter(isGuestId);
+    if (guests.length > 0) {
+      const visits = await visitsIn(await this.deps.db(), roomId, Date.now());
+      const isOn = visits.some(
+        ({ id, state }) => state === "IN" && guests.includes(id),
+      );
+      // The last member was away for a moment, and the call goes on.
+      if (isOn) return name;
+    }
+    await rooms.replace(roomId, name);
+    return (await rooms.now(roomId)).name;
   }
 
   /** The meeting's link, or null when there is none that works. */
@@ -206,10 +257,9 @@ export class Team {
 
   /** The guests in the call ask for the room again. */
   tellGuests(roomId: string, guests: readonly GuestVisit[]): void {
-    const inside = guests.filter(({ state }) => state === "IN");
-    this.door.news.tell(
+    this.door.tell(
       roomId,
-      inside.map(({ id }) => id),
+      guests.filter(({ state }) => state === "IN"),
     );
   }
 
@@ -235,6 +285,19 @@ export class Team {
     };
   }
 
+  /**
+   * Whether this answer was given already: two people may press the same
+   * button. Throws when somebody gave the other one.
+   */
+  private isAnswered(visit: GuestVisit | undefined, letIn: boolean): boolean {
+    if (visit?.state === (letIn ? "IN" : "REFUSED")) return true;
+    if (visit?.state === "IN")
+      throw badInput(`${visit.name} is in already. You can remove them.`);
+    if (visit?.state === "REFUSED")
+      throw badInput(`Somebody else has just refused ${visit.name}.`);
+    return false;
+  }
+
   async answer(
     meeting: Pick<Meeting, "roomId" | "driveId">,
     guestId: string,
@@ -247,15 +310,12 @@ export class Team {
     const now = Date.now();
     const visits = await visitsIn(db, roomId, now);
     const visit = visits.find(({ id }) => id === guestId);
-    // Two people may press the same button.
-    if (visit?.state === (letIn ? "IN" : "REFUSED")) return;
-    if (visit?.state === "IN")
-      throw badInput(`${visit.name} is in already. You can remove them.`);
+    if (this.isAnswered(visit, letIn)) return;
     if (
       visit?.state !== "WAITING" ||
       now - Date.parse(visit.seen_at) > STILL_THERE
     )
-      throw badInput("They aren't waiting any more.");
+      throw badInput(NOT_WAITING);
     if (letIn) {
       const link = await linkById(db, visit.link_id);
       const { state } = await linkState(link, this.deps.checks, now);
@@ -267,7 +327,7 @@ export class Team {
       if (inside.length >= MOST_GUESTS)
         throw badInput(`There are ${MOST_GUESTS} guests in this call already.`);
     }
-    await move(
+    const isDone = await move(
       db,
       visit.id,
       ["WAITING"],
@@ -280,6 +340,11 @@ export class Team {
           }
         : { state: "REFUSED", seen_at: iso(now) },
     );
+    if (!isDone) {
+      // Somebody was faster: they hear what is true now, and not that they did it.
+      if (this.isAnswered(await visitById(db, visit.id), letIn)) return;
+      throw badInput(NOT_WAITING);
+    }
     this.deps.watch(roomId);
     tellRoom({ drive_id: meeting.driveId, room_id: roomId });
   }
@@ -299,20 +364,27 @@ export class Team {
         hand: false,
         seen_at: iso(now),
       });
-    await removeFromCall(roomId, guestId);
-    this.deps.watch(roomId);
+    const { name } = await this.deps.rooms.now(roomId);
+    await this.deps.rooms.putOut(name, [guestId]);
+    this.deps.watch(roomId, true);
     tellRoom({ drive_id: meeting.driveId, room_id: roomId });
   }
 
-  /** A host ended the call: all guests have to ask again. */
+  /**
+   * A host ended the call: all guests have to ask again. The caller closes the
+   * room after this, and the next call gets another one.
+   */
   async end(roomId: string): Promise<void> {
     if (!liveKitConfig().enabled) return;
     const db = await this.deps.db();
     // First of all, or a guest who asks meanwhile hears that the team just left.
     const link = await linkOfRoom(db, roomId);
     if (link) this.door.forget(link.id);
+    const visits = await visitsIn(db, roomId, Date.now());
     await endVisits(db, roomId, ["WAITING", ...IN_THIS_CALL]);
     this.alone.delete(roomId);
+    const { name } = await this.deps.rooms.now(roomId);
+    await Promise.all(letInOf(visits).map((id) => removeFromCall(name, id)));
   }
 
   /** The link is dead or guests aren't wanted: everybody who came by it goes. */
@@ -325,13 +397,13 @@ export class Team {
     // A "no" stays one: a new link doesn't end the call.
     await endVisits(db, roomId, ["WAITING", "IN"]);
     for (const { link_id } of visits) this.door.forget(link_id);
-    const identities =
-      (await identitiesInCall(roomId)) ?? visits.map(({ id }) => id);
-    await Promise.all(
-      identities
-        .filter(isGuestId)
-        .map((identity) => removeFromCall(roomId, identity)),
-    );
+    const { name } = await this.deps.rooms.now(roomId);
+    const present = ((await identitiesInCall(name)) ?? []).filter(isGuestId);
+    // Also whoever is away for a moment, as they may still have a pass.
+    await this.deps.rooms.putOut(name, [
+      ...new Set([...present, ...letInOf(visits)]),
+    ]);
+    this.deps.watch(roomId, true);
     tellRoom({ drive_id: meeting.driveId, room_id: roomId });
   }
 
@@ -359,7 +431,7 @@ export class Team {
       await endVisits(db, roomId, IN_THIS_CALL);
       this.alone.delete(roomId);
       await this.tellIfNew(db, driveId, roomId, []);
-      return { out: guests, goOn: false };
+      return { out: guests, goOn: false, isOver: true };
     } else if (!this.alone.has(roomId)) this.alone.set(roomId, now);
 
     const inside = visits.filter(({ state }) => state === "IN");
