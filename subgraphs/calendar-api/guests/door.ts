@@ -32,6 +32,7 @@ import {
   seen,
   setHand,
   stateOf,
+  visitById,
   visitOf,
   visitsIn,
 } from "./store.js";
@@ -403,7 +404,7 @@ export class Door {
     if (input.closing === true) {
       const timer = setTimeout(() => {
         this.closing.delete(visit.id);
-        this.goodbye(db, visit, link).catch(() => {
+        this.goodbyeIfGone(db, visit, link).catch(() => {
           console.warn("[calendar-api] couldn't note that a guest left");
         });
       }, COMES_BACK);
@@ -411,6 +412,16 @@ export class Door {
       this.closing.set(visit.id, timer);
     } else await this.goodbye(db, visit, link);
     return { status: 204 };
+  }
+
+  /** The page that came back may have asked another server, which noted it. */
+  private async goodbyeIfGone(
+    db: Db,
+    visit: GuestVisit,
+    link: GuestLink,
+  ): Promise<void> {
+    const now = await visitById(db, visit.id);
+    if (now?.seen_at === visit.seen_at) await this.goodbye(db, visit, link);
   }
 
   private async goodbye(

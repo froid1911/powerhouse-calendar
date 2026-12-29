@@ -453,6 +453,10 @@ export function setUpWorld(members: Level = "WRITE") {
         ? calendar.state.global.members.map(({ id }) => id)
         : [];
     },
+    /** A second server on the same database, which answers from now on. */
+    another: () => {
+      world.subgraph = newServer();
+    },
     /** The package is updated: a new subgraph, and nothing it remembered. */
     restart: async () => {
       await CalendarApiSubgraph.prototype.onDisconnect.call(world.subgraph);

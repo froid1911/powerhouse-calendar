@@ -526,6 +526,22 @@ describe("leaving", () => {
       expect(await state(key)).toEqual({ status: 200, state: "LEFT" });
     });
 
+    it("they stay when another server hears that it was only loading again", async () => {
+      const { key } = await letIn();
+      const { key: waits = "" } = await knock("Bea");
+      await close(key);
+      await close(waits);
+      world.another();
+      for (let i = 0; i < 4; i += 1) {
+        await world.seconds(5);
+        await world.ask("pass", { key });
+        expect(await state(waits)).toMatchObject({ state: "WAITING" });
+      }
+      await world.seconds(10);
+      expect(await state(key)).toMatchObject({ state: "IN" });
+      expect(await state(waits)).toMatchObject({ state: "WAITING" });
+    });
+
     it("they stay when it was only loading again", async () => {
       const { key } = await letIn();
       const { key: waits = "" } = await knock("Bea");

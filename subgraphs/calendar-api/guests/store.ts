@@ -110,6 +110,16 @@ export async function visitOf(
   };
 }
 
+export const visitById = (
+  db: Db,
+  id: string,
+): Promise<GuestVisit | undefined> =>
+  db
+    .selectFrom("guest_visits")
+    .selectAll()
+    .where("id", "=", id)
+    .executeTakeFirst();
+
 /** Everybody who still counts for the call in this room. */
 export async function visitsIn(
   db: Db,
