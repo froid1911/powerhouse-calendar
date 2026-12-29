@@ -116,7 +116,7 @@ export function Meeting({
         {card.title || "Meeting"}
       </h1>
       {time && (
-        <p className="mt-2 text-(--cal-dim)">
+        <p className="mt-2 text-pretty text-(--cal-dim)">
           {time}
           {!card.allDay && " your time"}
         </p>

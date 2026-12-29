@@ -63,7 +63,7 @@ Until 30 minutes before the meeting the page is an invitation. It asks for no ca
 
 - **The answer.** Guests can change it later in the same browser. For a repeating event it counts for all dates. If the time of the event changes, the page asks again, and members see "Answered for the old time" until the guest has answered.
 - **What members see.** The event lists the answers with the mark "Guest". Whoever may edit the event can remove one. When a guest asks to join from the browser they answered in, "Said yes to the invitation" stands below the name. Still, a member lets them in, because links get forwarded.
-- **Their own calendar.** Buttons add the meeting with the guest link to Google Calendar, Outlook or Microsoft 365, or save an `.ics` file for Apple and others. The two from Microsoft take only the next date of a repeating event. Nothing is sent to these companies before the guest presses a button.
+- **Their own calendar.** One button, "Add to calendar", adds the meeting with the guest link to Google Calendar, Outlook or Microsoft 365, or saves an `.ics` file for Apple and others. The two from Microsoft take only the next date of a repeating event. Nothing is sent to these companies before the guest presses a button.
 - **How long a name is kept.** Until 7 days after the last date of the event, or after the link was stopped. If the event repeats without an end, until 7 days after the last date the guest answered for or opened the link for.
 
 ## Limits

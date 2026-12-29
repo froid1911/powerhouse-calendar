@@ -3,86 +3,18 @@
  * for their own calendar. It asks for no camera and no microphone.
  */
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Icon, type IconName } from "../calendar/components/icons.js";
+import { Icon } from "../calendar/components/icons.js";
 import { Button, Field, Input, Notice } from "../calendar/components/ui.js";
 import { ANSWER_LABELS } from "../calendar/lib/answers.js";
 import { REPEAT_LABELS } from "../calendar/lib/schedule.js";
+import { AddToCalendar } from "./AddToCalendar.js";
 import { Heading, Meeting } from "./Door.js";
 import type { Answer, Card } from "./lib/guest-api.js";
-import {
-  entryOf,
-  googleLink,
-  microsoft365Link,
-  outlookLink,
-  saveFile,
-} from "./lib/own-calendar.js";
 import type { Visit, VisitState } from "./lib/visit.js";
 import { opens } from "./lib/when.js";
 import { answerTitle, keptFor, PROBLEMS } from "./lib/words.js";
 
 const ANSWERS: readonly Answer[] = ["YES", "MAYBE", "NO"];
-
-const APPS: Array<{
-  name: string;
-  icon: IconName;
-  link: typeof googleLink;
-}> = [
-  { name: "Google Calendar", icon: "calendar", link: googleLink },
-  { name: "Outlook", icon: "mail", link: outlookLink },
-  { name: "Microsoft 365", icon: "briefcase", link: microsoft365Link },
-];
-
-const APP_BUTTON =
-  "inline-flex h-12 min-w-0 items-center gap-2.5 rounded-full border border-(--cal-dim)/40 px-4 text-sm font-medium transition hover:bg-(--cal-hover)";
-
-/** Plain links: nothing of these companies is loaded or asked before a press. */
-function OwnCalendar({
-  card,
-  url,
-  isMoved,
-}: {
-  card: Card;
-  url: string;
-  isMoved: boolean;
-}) {
-  const entry = entryOf(card, url);
-  if (!entry) return null;
-  return (
-    <section aria-labelledby="own-calendar">
-      <h2 id="own-calendar" className="font-medium">
-        {isMoved ? "Add the new time to your calendar" : "Add to your calendar"}
-      </h2>
-      <div className="mt-3 grid grid-cols-2 gap-2 max-[21rem]:grid-cols-1!">
-        {APPS.map(({ name, icon, link }) => (
-          <a
-            key={name}
-            href={link(entry)}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={APP_BUTTON}
-          >
-            <Icon name={icon} className="text-lg text-(--cal-dim)" />
-            {name}
-          </a>
-        ))}
-        <button
-          type="button"
-          className={APP_BUTTON}
-          onClick={() => saveFile(entry)}
-        >
-          <Icon name="download" className="text-lg text-(--cal-dim)" />
-          Apple or other
-        </button>
-      </div>
-      {(isMoved || card.repeats) && (
-        <p className="mt-2 text-sm text-(--cal-dim)">
-          {isMoved && "The old entry stays there until you delete it. "}
-          {card.repeats && "Outlook and Microsoft 365 add only the next date."}
-        </p>
-      )}
-    </section>
-  );
-}
 
 export function Invitation({
   visit,
@@ -225,8 +157,13 @@ export function Invitation({
       )}
       {mine?.answer !== "NO" && (
         <>
-          <OwnCalendar card={card} url={url} isMoved={isMoved} />
-          <p className="flex gap-3">
+          <AddToCalendar
+            card={card}
+            url={url}
+            isMoved={isMoved}
+            isNext={!!isAnswered}
+          />
+          <p className="flex gap-3 text-pretty">
             <Icon name="clock" className="mt-0.5 text-xl text-(--cal-dim)" />
             {opens(card)}
           </p>
