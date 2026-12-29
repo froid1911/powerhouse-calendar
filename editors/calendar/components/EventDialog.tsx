@@ -117,6 +117,24 @@ export function EventDialog({
   const [guests, setGuests] = useState(draft.guests);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const typed = JSON.stringify([
+    title,
+    allDay,
+    startDate,
+    startTime,
+    endDate,
+    endTime,
+    recurrence,
+    until,
+    conference,
+    conferenceUrl,
+    location,
+    description,
+    color,
+    reminder,
+    guests,
+  ]);
+  const [untouched] = useState(typed);
 
   const start = localDate(startDate, allDay ? "" : startTime);
   const end = allDay
@@ -195,6 +213,7 @@ export function EventDialog({
     <Dialog
       title={event ? "Edit event" : "New event"}
       onClose={onClose}
+      outside={saving ? "stay" : typed === untouched ? "close" : "ask"}
       className="max-w-4xl"
       footer={
         <>
