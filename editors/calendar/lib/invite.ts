@@ -45,6 +45,27 @@ function firstWhen(event: CalendarEvent): string {
   return `${when}${zone}${event.recurrence ? `, ${REPEAT_LABELS[event.recurrence].toLowerCase()}` : ""}`;
 }
 
+/** Windows opens no longer address, and says nothing about it. */
+const LONGEST_MAIL = 2000;
+
+/** Mail programs want both signs for a new line. Half an emoji can't be written. */
+const encode = (text: string) =>
+  encodeURIComponent(text.toWellFormed().replace(/\r\n|\r|\n/g, "\r\n"));
+
+/** The beginning of a text that takes no more than `room` in an address. */
+function encodeUpTo(text: string, room: number): string {
+  const whole = encode(text);
+  if (whole.length <= room) return whole;
+  const end = encode("…");
+  let begun = "";
+  for (const char of text.replace(/\r\n?/g, "\n")) {
+    const next = begun + encode(char);
+    if (next.length + end.length > room) break;
+    begun = next;
+  }
+  return begun && begun + end;
+}
+
 /**
  * A draft in the reader's own mail program. The calendar sends no email itself.
  * Several guests go in bcc, so that they don't see each other's addresses.
@@ -66,11 +87,13 @@ export function mailtoLink(event: CalendarEvent, link: string | null): string {
           ? "\nYou need no account. Type your name and ask to join."
           : ""
       }`,
-    event.description,
   ]
     .filter(Boolean)
     .join("\n\n");
-  return `mailto:${to}?${bcc}subject=${encodeURIComponent(`Invitation: ${event.title}`)}&body=${encodeURIComponent(body)}`;
+  const mail = `mailto:${to}?${bcc}subject=${encode(`Invitation: ${event.title}`)}&body=${encode(body)}`;
+  // Last, as it is what can be left out. The link never is.
+  const more = event.description ? `\n\n${event.description}` : "";
+  return mail + encodeUpTo(more, LONGEST_MAIL - mail.length);
 }
 
 export function downloadIcs(event: CalendarEvent, link: string | null): void {

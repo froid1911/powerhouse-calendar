@@ -38,9 +38,42 @@ it("tells a guest that the link needs no account, but not for a call elsewhere",
     ).searchParams.get("body");
   const guest = "https://sb.example/api/x/call#id.seal";
   expect(body("ROOM", guest)).toContain(
-    `Join the video call: ${guest}\nYou need no account.`,
+    `Join the video call: ${guest}\r\nYou need no account.`,
   );
   expect(body("LINK", "https://meet.example/a")).not.toContain("account");
+});
+
+it("writes any signs, with the line breaks that mail programs want", () => {
+  const event = {
+    ...eventWith("lin@a.example"),
+    title: `${"a".repeat(159)}${"🚀"[0]}`,
+    location: "Café #3 & bar? 100 %",
+    description: "One\nTwo\r\nThree",
+  };
+  const mail = mailtoLink(event, "https://sb.example/call#id.seal");
+  const body = new URL(mail).searchParams.get("body") ?? "";
+  expect(body).toContain("Café #3 & bar? 100 %");
+  expect(body).toContain("call#id.seal");
+  expect(body).toMatch(/One\r\nTwo\r\nThree$/);
+  expect(body.replaceAll("\r\n", "")).not.toMatch(/[\r\n]/);
+});
+
+it("stays short enough for Windows, and keeps the link", () => {
+  const event = eventWith("lin@a.example", "bo@b.example");
+  const description = "ä🚀 and more\r\n".repeat(400);
+  const link = "https://sb.example/api/x/call#id.seal";
+  const mail = mailtoLink({ ...event, description }, link);
+  expect(mail.length).toBeLessThanOrEqual(2000);
+  expect(mail.length).toBeGreaterThan(1900);
+  const body = new URL(mail).searchParams.get("body") ?? "";
+  expect(body).toContain(link);
+  expect(body).toContain("ä🚀 and more\r\nä🚀 and more");
+  expect(body.endsWith("…")).toBe(true);
+  // Nothing of a text that has no room at all.
+  const full = { ...event, title: "ü".repeat(400), description: "Notes" };
+  expect(new URL(mailtoLink(full, link)).searchParams.get("body")).toMatch(
+    /seal$/,
+  );
 });
 
 it("knows when no date is left to join", () => {
