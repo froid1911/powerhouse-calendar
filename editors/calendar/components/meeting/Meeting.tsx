@@ -33,6 +33,13 @@ import type {
   TeamActions,
 } from "../../lib/meeting-host.js";
 import { isPageHidden, messageOf } from "../../lib/page.js";
+import {
+  coveredBy,
+  FIRST_PAIR_VIEW,
+  type PairView,
+} from "../../lib/call/call-layout.js";
+import { useFullScreen, useOverlay } from "../../lib/call/pair-view.js";
+import { useVoiceOptions } from "../../lib/call/voice-options.js";
 import { formatTime } from "../../lib/schedule.js";
 import { useGuestLink } from "../../lib/use-guest-link.js";
 import { useNow } from "../../lib/use-now.js";
@@ -45,7 +52,7 @@ import { CallSettings } from "./CallSettings.js";
 import { CallWarnings } from "./CallWarnings.js";
 import { RoundButton } from "./RoundButton.js";
 import { SidePanel, type Panel } from "./SidePanel.js";
-import { Stage } from "./Stage.js";
+import { partnerIn, Stage, useSize } from "./Stage.js";
 import { WaitingCard } from "./Waiting.js";
 
 export const useCall = () => useSyncExternalStore(subscribeCall, getCall);
@@ -426,6 +433,10 @@ export function Centered({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** Words and small signs over a picture, whatever is on it. */
+const ON_PICTURE =
+  "max-w-full justify-self-start rounded-full bg-black/60 px-4 py-2 text-white";
+
 /** The call itself. A guest's page shows the same one. */
 export function InCall({
   room,
@@ -461,6 +472,16 @@ export function InCall({
     setPin(null);
     setPage(0);
   };
+  // Two who see each other: the picture fills everything, the buttons lie over
+  // it. An open panel takes its place beside them, so then they stand below.
+  const { layout } = useVoiceOptions();
+  const [pairView, setPairView] = useState(FIRST_PAIR_VIEW);
+  const partner = partnerIn(call.people, layout);
+  const isOver = !!partner && !panel;
+  const area = useRef<HTMLDivElement>(null);
+  const [footer, footerSize] = useSize<HTMLElement>();
+  const over = useOverlay(area, !!partner, menu !== null || settings);
+  const fullScreen = useFullScreen(area, !!partner);
   const known = useRef<Map<string, string> | null>(null);
   const handUp = room.raisedHands.includes(myId);
   const unread = panel === "chat" ? 0 : Math.max(0, room.chat.length - seen);
@@ -542,9 +563,11 @@ export function InCall({
 
   return (
     <div
+      ref={area}
+      {...over.on}
       tabIndex={-1}
       data-focus-home=""
-      className="flex size-full flex-col outline-none!"
+      className={`relative flex size-full flex-col outline-none! ${partner ? "cal-stage" : ""}`}
     >
       {team && (
         <p role="status" className="sr-only">
@@ -558,8 +581,12 @@ export function InCall({
           onShow={() => togglePanel("people")}
         />
       )}
-      <div className="relative flex min-h-0 flex-1 gap-3 p-3 pb-0">
-        <div className="relative min-w-0 flex-1">
+      <div
+        className={`relative flex min-h-0 flex-1 ${isOver ? "" : "gap-3 p-3 pb-0"}`}
+      >
+        <div
+          className={`relative min-w-0 flex-1 ${partner ? `overflow-hidden bg-black ${isOver ? "" : "rounded-2xl"}` : ""}`}
+        >
           <Stage
             people={call.people}
             raisedHands={room.raisedHands}
@@ -567,6 +594,23 @@ export function InCall({
             onPin={setPin}
             page={page}
             onPage={setPage}
+            pair={{
+              view: pairView,
+              onView: (change: Partial<PairView>) =>
+                setPairView({ ...pairView, ...change }),
+              shown: over.shown,
+              // They fill the whole line.
+              covered: (stage) =>
+                coveredBy(
+                  { width: stage.width, height: footerSize.height },
+                  {
+                    names: over.shown || partner?.micOn === false,
+                    buttons: over.shown && isOver,
+                  },
+                  stage,
+                ),
+              fullScreen,
+            }}
           >
             {status && (
               <p
@@ -599,7 +643,7 @@ export function InCall({
           </Stage>
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute bottom-4 left-6 z-10"
+            className={`pointer-events-none absolute left-6 z-10 ${isOver ? "bottom-32" : "bottom-4"}`}
           >
             {call.reactions.map((reaction, index) => (
               <span
@@ -656,8 +700,23 @@ export function InCall({
           onClose={() => showSettings(false)}
         />
       )}
-      <footer className="relative grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-4 px-5 py-4 max-lg:grid-cols-[auto_auto]! max-lg:justify-center! max-sm:grid-cols-1! max-sm:gap-2! max-sm:px-2! max-sm:py-2!">
-        <p className="flex min-w-0 items-center gap-3 font-medium max-lg:hidden!">
+      <footer
+        ref={footer}
+        data-over-picture={isOver || undefined}
+        className={`grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-4 px-5 py-4 max-lg:grid-cols-[auto_auto]! max-lg:justify-center! max-sm:grid-cols-1! max-sm:gap-2! max-sm:px-2! max-sm:py-2! ${
+          isOver
+            ? `absolute inset-x-0 bottom-0 z-20 transition-opacity duration-200 ${
+                // Beside the buttons one still reaches the pictures.
+                over.shown
+                  ? "pointer-events-none *:pointer-events-auto"
+                  : "pointer-events-none opacity-0"
+              }`
+            : "relative"
+        }`}
+      >
+        <p
+          className={`flex min-w-0 items-center gap-3 font-medium max-lg:hidden! ${isOver ? ON_PICTURE : ""}`}
+        >
           <span className="shrink-0 tabular-nums">{formatTime(now)}</span>
           <span className="h-4 w-px shrink-0 bg-(--cal-line)" />
           <span className="truncate">{room.title}</span>
@@ -773,7 +832,9 @@ export function InCall({
             )}
           </div>
         </div>
-        <div className="flex items-center justify-end gap-1 max-sm:justify-center! [&_button]:min-h-11 [&_button]:min-w-11">
+        <div
+          className={`flex items-center justify-end gap-1 max-sm:justify-center! [&_button]:min-h-11 [&_button]:min-w-11 ${isOver ? `${ON_PICTURE} justify-self-end px-1! py-0! max-sm:justify-self-center! *:text-white` : ""}`}
+        >
           <LayoutButton onChoose={showLayout} />
           <IconButton
             icon="gear"
