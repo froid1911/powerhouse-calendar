@@ -256,6 +256,8 @@ export function setUpWorld(members: Level = "WRITE") {
     [WIL, "WRITE"],
   ]);
   const counts = { reads: 0, headers: 0, edges: 0, rights: 0, sql: 0 };
+  /** Whose write access was asked for, each time. */
+  const askedToWrite: Array<string | undefined> = [];
   /** Deleted, though their places and rights are still known, as on a server. */
   const gone = new Set<string>();
   /** Which drive holds a document; "drive-1" unless a test says otherwise. */
@@ -269,7 +271,10 @@ export function setUpWorld(members: Level = "WRITE") {
       counts.rights += 1;
       return has("READ")(id, address);
     },
-    canWrite: has("WRITE"),
+    canWrite: (id: string, address?: string) => {
+      askedToWrite.push(address);
+      return has("WRITE")(id, address);
+    },
     canManage: has("ADMIN"),
   };
   const readClient = {
@@ -520,6 +525,7 @@ export function setUpWorld(members: Level = "WRITE") {
     change,
     levels,
     counts,
+    askedToWrite,
     stored: (id: string) => JSON.stringify(docs.get(id)?.state),
     members: () => {
       const calendar = docs.get("cal-1");

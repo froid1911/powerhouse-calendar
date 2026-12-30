@@ -462,6 +462,16 @@ export class CalendarApiSubgraph extends Subgraph {
     return (this.calendarByDriveMap ??= new Map());
   }
 
+  private onlyReadersSet?: Set<string>;
+
+  /**
+   * Members who had no write access when last asked, by drive. It saves asking
+   * again before their calendar is read, and never decides what they may do.
+   */
+  private get onlyReaders(): Set<string> {
+    return (this.onlyReadersSet ??= new Set());
+  }
+
   private isDeleted(document: unknown): boolean {
     return (
       (document as { state?: { document?: { isDeleted?: boolean } } }).state
@@ -767,7 +777,12 @@ export class CalendarApiSubgraph extends Subgraph {
       typeof needsCalendar === "function"
         ? needsCalendar(caller)
         : needsCalendar;
-    if (!wantsCalendar && (await this.mayWrite(request, roomId))) {
+    const reader = `${driveId} ${caller}`;
+    if (
+      !wantsCalendar &&
+      !this.onlyReaders.has(reader) &&
+      (await this.mayWrite(request, roomId))
+    ) {
       const actor = findById(room.members, caller)?.id ?? caller;
       return {
         roomId,
@@ -785,10 +800,15 @@ export class CalendarApiSubgraph extends Subgraph {
       ? await this.findCalendar(request.clients.read, driveId)
       : null;
     const member = calendar ? findMember(calendar.state.global, caller) : null;
-    if (!member && !(await this.mayWrite(request, roomId))) {
-      throw notAMember(
-        "This meeting is for members of the calendar. Ask one of its owners or admins to add you.",
-      );
+    if (member) {
+      if (!wantsCalendar) this.onlyReaders.add(reader);
+    } else {
+      this.onlyReaders.delete(reader);
+      if (!(await this.mayWrite(request, roomId))) {
+        throw notAMember(
+          "This meeting is for members of the calendar. Ask one of its owners or admins to add you.",
+        );
+      }
     }
     const actor = member?.id ?? caller;
     const isHost =
@@ -1867,12 +1887,13 @@ export class CalendarApiSubgraph extends Subgraph {
               ? loaded.actor
               : (subgraph.personIn(loaded, args.participantId) ??
                 args.participantId);
+          let targetId = id;
           if (!sameId(id, loaded.actor)) {
             subgraph.assertHost(loaded);
             if (args.raised)
               throw badInput("You can only raise your own hand.");
-          } else subgraph.participantOf(loaded);
-          const targetId = sameId(id, loaded.actor) ? loaded.actor : id;
+            // The calendar may spell the address in another case than the room.
+          } else targetId = subgraph.participantOf(loaded).id;
           return subgraph.writeRoom(request, loaded, [
             args.raised
               ? MeetingRoom.actions.raiseHand({ id: targetId })
