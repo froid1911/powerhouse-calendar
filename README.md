@@ -49,6 +49,8 @@ Open the gear in the lobby or meeting to test your microphone and speaker, choos
 
 **Tiles at most** counts for Auto and Tiled. More people are on further pages. Whoever speaks or raises a hand without being on the screen is named above the pictures. People without video have a tile with their name. A pinned tile goes before the layout until you unpin it or choose a layout. This browser keeps the choice, but not the pin. Pictures that are not shown are not received.
 
+**Two people who see each other.** In **Auto**, a meeting of two who both have their camera on looks like a video call on a phone: the other person fills the page, and you are a small picture in a corner. Press the small picture to swap the two, or drag it to another corner; the arrow keys do that too. The buttons and a small menu lie over the picture and go after 4 seconds without a movement; a tap, the mouse or the keyboard brings them back. The menu swaps the pictures, gives both the same size, shows the whole picture and opens the full screen. With a third person, a shared screen or a camera off, it is as before. The rules are in `editors/calendar/lib/call/call-layout.ts` and `pair-view.ts`; Power Chat has the same two files.
+
 The microphone ring shows outgoing sound. Phones use echo guard and computers suppress background noise by default. Every two seconds and when you return, Calendar checks capture and sending. It can restart a device, send again or reconnect. After more than 90 seconds without a check, the microphone and camera stay off. If permission was blocked, allow it in the browser and choose **Try again**.
 
 ## Set up video calls

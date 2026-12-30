@@ -1,15 +1,28 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { guestName } from "../../../../lib/call-guests.js";
 import {
   type CallTile,
+  type Covered,
+  type Layout,
+  pairOf,
+  type PairView,
   placesOf,
+  placesOfPair,
   planOf,
+  showsWhole,
   type Size,
   watchSpeakers,
 } from "../../lib/call/call-layout.js";
 import { useVoiceOptions } from "../../lib/call/voice-options.js";
 import type { Person } from "../../lib/livekit.js";
 import { IconButton } from "../ui.js";
+import { type FullScreen, PairMenu } from "./PairMenu.js";
 import { VideoTile } from "./VideoTile.js";
 
 /** The row that leads to the other pages, with the gap above it. */
@@ -26,6 +39,15 @@ const tileOf = (person: Person, source: "camera" | "screen"): Tile => ({
   person,
 });
 
+const tilesOf = (people: Person[]): Tile[] => [
+  ...people.filter((p) => p.screen).map((p) => tileOf(p, "screen")),
+  ...people.map((p) => tileOf(p, "camera")),
+];
+
+/** The other one, while two people see each other and nothing else. */
+export const partnerIn = (people: Person[], layout: Layout) =>
+  pairOf(tilesOf(people), layout)?.theirs.person ?? null;
+
 /** One line for any number of them. */
 const namesOf = (people: Person[]) => {
   const names = people
@@ -35,17 +57,14 @@ const namesOf = (people: Person[]) => {
   return people.length > 2 ? `${names} and ${people.length - 2} more` : names;
 };
 
-function useSize() {
-  const ref = useRef<HTMLDivElement>(null);
+export function useSize<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
   const [size, setSize] = useState<Size>({ width: 0, height: 0 });
   useEffect(() => {
     const element = ref.current;
     if (!element) return;
-    const observer = new ResizeObserver(([entry]) => {
-      setSize({
-        width: entry.contentRect.width,
-        height: entry.contentRect.height,
-      });
+    const observer = new ResizeObserver(() => {
+      setSize({ width: element.clientWidth, height: element.clientHeight });
     });
     observer.observe(element);
     return () => observer.disconnect();
@@ -76,12 +95,21 @@ type StageProps = {
   onPin: (pin: string | null) => void;
   page: number;
   onPage: (page: number) => void;
+  /** For two who see each other. */
+  pair: {
+    view: PairView;
+    onView: (change: Partial<PairView>) => void;
+    /** Whether what lies over the picture shows now. */
+    shown: boolean;
+    covered: (stage: Size) => Covered;
+    fullScreen: FullScreen;
+  };
   /** What is said above the pictures. */
   children?: ReactNode;
 };
 
 export function Stage(props: StageProps) {
-  const [ref, size] = useSize();
+  const [ref, size] = useSize<HTMLDivElement>();
   const speaker = useSpeaker(props.people);
   return (
     <div ref={ref} className="relative size-full">
@@ -98,15 +126,29 @@ export function Pictures({
   onPin,
   page: wantedPage,
   onPage,
+  pair,
   children,
   size,
   speaker,
 }: StageProps & { size: Size; speaker: string | null }) {
   const { layout, tiles: most } = useVoiceOptions();
-  const tiles = [
-    ...people.filter((p) => p.screen).map((p) => tileOf(p, "screen")),
-    ...people.map((p) => tileOf(p, "camera")),
-  ];
+  const tiles = tilesOf(people);
+  const isPair = pairOf(tiles, layout) !== null;
+  const [pictures, setPictures] = useState<ReadonlyMap<string, Size>>(
+    new Map(),
+  );
+  const seeSize = useCallback((id: string, picture: Size | null) => {
+    if (!picture) return;
+    setPictures((all) => {
+      const was = all.get(id);
+      // The same picture comes in several sizes; only its shape matters.
+      const isSame =
+        was &&
+        Math.abs(was.width / was.height - picture.width / picture.height) <
+          0.02;
+      return isSame ? all : new Map(all).set(id, picture);
+    });
+  }, []);
   const arrange = (height: number) => {
     const room = { width: size.width, height };
     const plan = planOf(tiles, { layout, tiles: most }, pin, speaker, room);
@@ -120,13 +162,63 @@ export function Pictures({
   const isMeasured = size.width > 0 && size.height > 0;
 
   const drawn = new Set(places.map(({ tile }) => tile.id));
-  const unseen = isMeasured
-    ? people.filter((p) => !p.isLocal && !drawn.has(tileOf(p, "camera").id))
-    : [];
+  const unseen =
+    isMeasured && !isPair
+      ? people.filter((p) => !p.isLocal && !drawn.has(tileOf(p, "camera").id))
+      : [];
   const speaking = unseen.filter((p) => p.speaking);
   const raised = raisedHands.flatMap(
     (id) => unseen.find((p) => p.id === id) ?? [],
   );
+
+  if (isPair && isMeasured) {
+    const { view, onView, shown } = pair;
+    const paired = placesOfPair(tiles, view, size, pair.covered(size));
+    const isWhole = (place: (typeof paired)[number]) =>
+      showsWhole(pictures.get(place.tile.id) ?? null, place, view.whole);
+    /** The one the menu speaks of. */
+    const main =
+      paired.find((place) => place.large) ??
+      paired.find((place) => !place.tile.mine);
+    return (
+      <>
+        {paired.map((at) => {
+          const { tile, large, ...place } = at;
+          return (
+            <VideoTile
+              key={tile.id}
+              person={tile.person}
+              handRaised={raisedHands.includes(tile.userId)}
+              pinned={false}
+              place={place}
+              onSize={seeSize}
+              pair={{
+                small: !large && !view.halves,
+                whole: (large || view.halves) && isWhole(at),
+                named: shown,
+                corner: view.corner,
+                onCorner: (corner) => onView({ corner }),
+                onSwap: () => onView({ swapped: !view.swapped }),
+              }}
+            />
+          );
+        })}
+        {main && (
+          <PairMenu
+            shown={shown}
+            view={view}
+            onView={onView}
+            isUpright={size.height > size.width}
+            isWhole={isWhole(main)}
+            fullScreen={pair.fullScreen}
+          />
+        )}
+        <div className="pointer-events-none absolute inset-x-0 top-16 z-10 flex flex-col items-center gap-2 px-4">
+          {children}
+        </div>
+      </>
+    );
+  }
 
   return (
     <>

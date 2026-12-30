@@ -1,7 +1,12 @@
 /** What is on the stage of a call, and where. */
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { placesOf, planOf } from "../../lib/call/call-layout.js";
+import {
+  FIRST_PAIR_VIEW,
+  type PairView,
+  placesOf,
+  planOf,
+} from "../../lib/call/call-layout.js";
 import { voiceOptions } from "../../lib/call/voice-options.js";
 import type { Person } from "../../lib/livekit.js";
 import { Pictures } from "./Stage.js";
@@ -39,6 +44,13 @@ const draw = (all: Person[], more: Partial<Props> = {}) => {
       onPage={() => undefined}
       size={WIDE}
       speaker={null}
+      pair={{
+        view: FIRST_PAIR_VIEW,
+        onView: () => undefined,
+        shown: true,
+        covered: () => ({ top: 0, bottom: 0 }),
+        fullScreen: { can: true, isFull: false, toggle: () => undefined },
+      }}
       {...more}
     />,
   );
@@ -203,4 +215,64 @@ it("shows what is said above the pictures also before it has a size", () => {
   expect(tiles).toEqual([]);
   expect(html).toContain("Reconnecting");
   expect(html).not.toContain("Speaking");
+});
+
+describe("two people with their cameras on", () => {
+  const both = people(2, { camera: picture });
+  const draws = (all: Person[], more: Partial<Props> = {}) => {
+    const { html, tiles } = draw(all, more);
+    return {
+      html,
+      tiles,
+      small: tiles.map((tile) => tile.html.includes("data-small-picture")),
+      menu: html.includes('aria-label="How you see each other"'),
+    };
+  };
+  const look = (view: Partial<PairView>, shown = true): Partial<Props> => ({
+    pair: {
+      view: { ...FIRST_PAIR_VIEW, ...view },
+      onView: () => undefined,
+      shown,
+      covered: () => ({ top: 0, bottom: 0 }),
+      fullScreen: { can: false, isFull: false, toggle: () => undefined },
+    },
+  });
+
+  it("see the other one on all of the stage and themselves in a corner", () => {
+    const { tiles, small, menu } = draws(both);
+    expect(small).toEqual([true, false]);
+    expect(tiles[1]).toMatchObject({ left: 0, top: 0, ...WIDE });
+    expect(tiles[0].width).toBeLessThan(WIDE.width / 4);
+    expect(tiles[0].html).toContain("Enlarge: your picture");
+    expect(menu).toBe(true);
+  });
+
+  it("change places, or stand side by side", () => {
+    expect(draws(both, look({ swapped: true })).small).toEqual([false, true]);
+    const { tiles, small, html } = draws(both, look({ halves: true }));
+    expect(small).toEqual([false, false]);
+    expect(tiles.map(({ width }) => width)).toEqual([598, 598]);
+    expect(html).toContain('aria-label="One large"');
+  });
+
+  it("say the name with the buttons, and always who is muted", () => {
+    const isNamed = (all: Person[]) =>
+      !/<figcaption class="[^"]*opacity-0/.test(
+        draws(all, look({}, false)).tiles[1].html,
+      );
+    expect(isNamed(both)).toBe(false);
+    expect(isNamed([both[0], { ...both[1], micOn: false }])).toBe(true);
+  });
+
+  it("have the usual tiles without a camera, with a screen, or with others", () => {
+    for (const all of [
+      people(2),
+      [both[0], person(2)],
+      [both[0], { ...both[1], screen: picture }],
+      people(3, { camera: picture }),
+    ])
+      expect(draws(all).menu).toBe(false);
+    voiceOptions.set({ layout: "tiled" });
+    expect(draws(both).menu).toBe(false);
+  });
 });
