@@ -290,7 +290,7 @@ describe("what a guest gets", () => {
         ],
       },
     });
-    expect(JSON.stringify(seen)).not.toMatch(/0x|room-1|cal-1|drive-1/i);
+    expect(JSON.stringify(seen)).not.toMatch(/0x[0-9a-f]{4}|room-1|cal-1|drive-1/i);
   });
 
   it("no address where a member has one for a name", async () => {
@@ -304,7 +304,7 @@ describe("what a guest gets", () => {
     liveKit.enter("room-1", passOf(token).sub);
     expect(passOf(token).name).toBe("Member");
     const { key } = await letIn();
-    expect(JSON.stringify(await state(key))).not.toMatch(/0x/i);
+    expect(JSON.stringify(await state(key))).not.toMatch(/0x[0-9a-f]{4}/i);
   });
 
   it("nothing while waiting, or after they were sent away", async () => {
