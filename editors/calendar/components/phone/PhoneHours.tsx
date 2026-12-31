@@ -127,7 +127,7 @@ export function PhoneHours({
     hour.current = height;
     if (grid.current) grid.current.style.height = `${height * 24}px`;
   };
-  const { surface, track, pages } = usePager(
+  const { surface, track, pages, settled } = usePager(
     at,
     (by) => onDate(addDays(date, by * step)),
     onSidebar,
@@ -211,7 +211,7 @@ export function PhoneHours({
       >
         <div ref={track} className="absolute inset-0">
           {pages.map((page) => (
-            <Beside key={page} isShown={page === at}>
+            <Beside key={page} isShown={page === settled}>
               <HeadPage
                 page={page}
                 anchor={anchor}
@@ -259,7 +259,7 @@ export function PhoneHours({
           <div className="relative min-w-0 flex-1 overflow-clip">
             <div ref={track} className="absolute inset-0">
               {pages.map((page) => (
-                <Beside key={page} isShown={page === at}>
+                <Beside key={page} isShown={page === settled}>
                   <HoursPage
                     page={page}
                     anchor={anchor}

@@ -37,6 +37,9 @@ export type Zoom = {
 
 /**
  * `at` counts the pages: 0 is the first one shown, -1 the one before it.
+ * `settled` follows it once the page has begun to slide. What isn't shown goes
+ * by that: `inert` makes the browser go over all that is in a page, and the
+ * finger that let go would wait for it.
  * Without `onEdge`, a swipe from the left edge turns the page as well.
  */
 export function usePager(
@@ -202,5 +205,5 @@ export function usePager(
   const pages = [...new Set([settled - 1, settled, settled + 1, at])].sort(
     (a, b) => a - b,
   );
-  return { surface: setSurface, track, pages };
+  return { surface: setSurface, track, pages, settled };
 }

@@ -34,7 +34,7 @@ export function PhoneMonth({
   const onSelectDay = useSteady(on.onSelectDay);
   const [anchor] = useState(() => startOfDay(date));
   const at = pagesBetween(anchor, date, "month");
-  const { surface, track, pages } = usePager(
+  const { surface, track, pages, settled } = usePager(
     at,
     (by) => onDate(shiftDate(date, "month", by)),
     onSidebar,
@@ -48,7 +48,7 @@ export function PhoneMonth({
         {pages.map((page) => (
           <div
             key={page}
-            inert={page !== at}
+            inert={page !== settled}
             className="absolute inset-y-0 w-full"
             style={{ left: `${page * 100}%` }}
           >
