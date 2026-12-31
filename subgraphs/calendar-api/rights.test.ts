@@ -1,6 +1,7 @@
 /** Who may do what through the API, now that everybody who reads can ask it. */
 import { describe, expect, it, vi } from "vitest";
 import { Calendar } from "../../document-models/calendar/index.js";
+import { MeetingRoom } from "../../document-models/meeting-room/index.js";
 import {
   ADA,
   GIL,
@@ -111,6 +112,13 @@ const COMMANDS: Record<
   },
 };
 
+/** What members do in a call without being its host. */
+const IN_CALL = [
+  ["calendarSendRoomChat", { text: "Hello" }],
+  ["calendarSetHand", { raised: true }],
+  ["calendarVoicePass", {}],
+] as const;
+
 const PEOPLE = { OLA, ADA, MEL, GIL, REA, WIL, NIL };
 
 it("knows every command", () => {
@@ -212,6 +220,24 @@ describe("somebody who may only look", () => {
     await world.call("calendarLeaveRoom", MEL, room);
   });
 
+  it("is refused at once after a removal by another server", async () => {
+    const liveKit = standInLiveKit();
+    const world = setUpWorld("READ");
+    await world.comeIn(liveKit, MEL);
+    await world.call("calendarSendRoomChat", MEL, { ...room, text: "Hello" });
+    const backToFirst = world.another();
+    await world.call("calendarRemoveMember", ADA, { ...drive, memberId: MEL });
+    expect(world.levels.get(MEL)).toBe("READ");
+    backToFirst();
+    for (const [name, args] of IN_CALL)
+      await expect(world.call(name, MEL, { ...room, ...args })).rejects.toThrow(
+        "members of the calendar",
+      );
+    await world.restart();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
   it("isn't the host any more after they were removed", async () => {
     const world = setUpWorld("READ");
     await world.call("calendarSetMemberRole", OLA, {
@@ -222,5 +248,87 @@ describe("somebody who may only look", () => {
     await expect(world.call("calendarEndRoom", OLA, room)).rejects.toThrow(
       "members of the calendar",
     );
+  });
+});
+
+describe("what a call asks of the rights", () => {
+  /** How often write access is asked for, and documents are read. */
+  const costs = async (
+    world: ReturnType<typeof setUpWorld>,
+    person: string,
+  ) => {
+    const all = [];
+    for (const [name, args] of IN_CALL) {
+      world.askedToWrite.length = 0;
+      world.counts.reads = 0;
+      await world.call(name, person, { ...room, ...args });
+      all.push([world.askedToWrite.length, world.counts.reads]);
+    }
+    return all;
+  };
+  const inCall = async (level: "READ" | "WRITE", person: string) => {
+    const liveKit = standInLiveKit();
+    const world = setUpWorld(level);
+    await world.call("calendarGet", OLA, drive);
+    await world.comeIn(liveKit, person);
+    return world;
+  };
+  const done = async (world: ReturnType<typeof setUpWorld>) => {
+    await world.restart();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  };
+
+  it("doesn't ask again whether a member who only reads may write", async () => {
+    const world = await inCall("READ", MEL);
+    expect((await costs(world, MEL)).map(([asked]) => asked)).toEqual([
+      0, 0, 0,
+    ]);
+    await done(world);
+  });
+
+  it("reads no calendar for whoever may write", async () => {
+    const [member, outsider] = [
+      await inCall("WRITE", MEL),
+      await inCall("READ", WIL),
+    ];
+    // Chat and hand read the room before and after, a pass only before.
+    const cheap = [
+      [1, 2],
+      [1, 2],
+      [1, 1],
+    ];
+    expect(await costs(member, MEL)).toEqual(cheap);
+    expect(await costs(outsider, WIL)).toEqual(cheap);
+    await done(member);
+    await done(outsider);
+  });
+
+  it("lets a removed member in again who may write by now", async () => {
+    const world = await inCall("READ", MEL);
+    await world.call("calendarRemoveMember", ADA, { ...drive, memberId: MEL });
+    world.levels.set(MEL, "WRITE");
+    await world.call("calendarJoinRoom", MEL, { ...room, name: "Mel" });
+    expect((await costs(world, MEL)).map(([asked]) => asked)).toEqual([
+      1, 1, 1,
+    ]);
+    await done(world);
+  });
+
+  it("raises a hand when room and calendar spell the address differently", async () => {
+    const world = setUpWorld("READ");
+    const spelled = MEL.toLowerCase();
+    world.change("room-1", [
+      MeetingRoom.actions.joinRoom({
+        ...{ id: spelled, name: "Mel", role: "PARTICIPANT" },
+        ...{ canVideo: true, canScreen: true, canRecord: false },
+        joinedAt: "2027-01-02T10:00:00.000Z",
+      }),
+    ]);
+    const hand = async (raised: boolean) =>
+      (await world.call("calendarSetHand", MEL, { ...room, raised }))
+        .raisedHands;
+    expect(await hand(true)).toEqual([spelled]);
+    expect(await hand(false)).toEqual([]);
   });
 });
