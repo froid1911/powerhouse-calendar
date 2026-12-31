@@ -1,6 +1,6 @@
 import { createBrowserHistory } from "@tanstack/react-router";
-import { describe, expect, it } from "vitest";
-import { createBack } from "./back.js";
+import { describe, expect, it, vi } from "vitest";
+import { createBack, stayPut } from "./back.js";
 
 /** A browser's history: a step in it takes a moment, a new entry doesn't. */
 function browser(states: unknown[] = [null]) {
@@ -139,6 +139,21 @@ describe("back", () => {
     expect(await place()).toBe("1 of 3");
   });
 
+  it("stays where a new address leads that copied the entry's state", async () => {
+    const { win, history, open, closed, place, href } = setup();
+    const close = open("sidebar");
+    await place();
+    // As Connect does for a change of the address's search.
+    history.push("/d/chat?a=2", { ...history.location.state });
+    close();
+    expect(closed).toEqual(["sidebar"]);
+    expect(await place()).toBe("3 of 3");
+    expect(href()).toBe("/d/chat?a=2");
+    win.history.back();
+    expect(await place()).toBe("1 of 3");
+    expect(href()).toBe("/d/chat?a=1");
+  });
+
   it("closes everything before someone replaces the page's entry", async () => {
     const { history, back, open, closed, place, href, states } = setup();
     const follow = () => history.replace("/d/chat?message=7");
@@ -150,7 +165,7 @@ describe("back", () => {
     expect(closed).toEqual(["question", "viewer"]);
     expect(await place()).toBe("1 of 3");
     expect(href()).toBe("/d/chat?message=7");
-    expect(states()[0]).not.toHaveProperty("calendarOpen");
+    expect(states()[0]).not.toHaveProperty("appOpen");
     // With nothing open, at once.
     back.clear(() => history.replace("/d/chat?message=8"));
     expect(history.location.href).toBe("/d/chat?message=8");
@@ -221,7 +236,7 @@ describe("back", () => {
     history.replace("/d/chat");
     expect(await place()).toBe("1 of 2");
     expect(hrefs()[0]).toBe("/d/chat");
-    expect(states()[0]).not.toHaveProperty("calendarOpen", 1);
+    expect(states()[0]).not.toHaveProperty("appOpen", 1);
   });
 
   it("leads forward past what a step elsewhere has closed", async () => {
@@ -268,5 +283,60 @@ describe("back", () => {
     expect(closed).toEqual(["second"]);
     win.history.back();
     expect(await place()).toBe("left");
+  });
+});
+
+describe("two apps on one page", () => {
+  it("leave each other's entries alone, though each brings this file", async () => {
+    const page = browser();
+    const history = createBrowserHistory({ window: page.win });
+    const copyOf = async () => {
+      vi.resetModules();
+      return (await import("./back.js")).backOf(history);
+    };
+    await copyOf();
+    const second = await copyOf();
+    const closed: string[] = [];
+    second.cover(() => closed.push("menu"));
+    expect(await page.place()).toBe("2 of 2");
+    expect(closed).toEqual([]);
+    page.win.history.back();
+    expect(await page.place()).toBe("1 of 2");
+    expect(closed).toEqual(["menu"]);
+  });
+});
+
+describe("stayPut", () => {
+  const made = (scrollRestoration?: boolean | (() => boolean)) => {
+    let load: ((event: never) => void) | undefined;
+    const options: Parameters<typeof stayPut>[0]["options"] = {
+      scrollRestoration,
+    };
+    stayPut({ options, subscribe: (_, listener) => (load = listener) });
+    /** Whether the router brings back old places after this step. */
+    return (from: object, to: object, href = "/a") => {
+      load?.({
+        fromLocation: { href: "/a", state: from },
+        toLocation: { href, state: to },
+      } as never);
+      const { scrollRestoration: restores } = options;
+      return typeof restores === "function"
+        ? restores({ location: undefined as never })
+        : restores;
+    };
+  };
+
+  it("lets everything stay where it is when something opens or closes", () => {
+    const step = made(true);
+    expect(step({}, { appOpen: 1 })).toBe(false);
+    expect(step({ appOpen: 2 }, { appOpen: 1 })).toBe(false);
+    expect(step({ appOpen: 1 }, { appOpen: 0 })).toBe(false);
+  });
+  it("leaves other steps as they were", () => {
+    expect(made(true)({}, {})).toBe(true);
+    expect(made(true)({ appOpen: 1 }, {}, "/b")).toBe(true);
+    expect(made(() => true)({}, {}, "/b")).toBe(true);
+    expect(made(() => false)({}, {}, "/b")).toBe(false);
+    expect(made()({}, {}, "/b")).toBe(false);
   });
 });

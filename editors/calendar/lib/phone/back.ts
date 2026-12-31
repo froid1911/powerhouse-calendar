@@ -1,5 +1,5 @@
 /**
- * "Back" closes what is open over the calendar instead of leaving it:
+ * "Back" closes what is open over the app instead of leaving it:
  * Android's button and gesture, the swipe from an iPhone's edge, and the
  * browser's arrow. For each thing that opens, the history gets an entry with
  * the same address, which says how many are open there. Closed another way,
@@ -7,12 +7,14 @@
  *
  * The browsers' own way for this, CloseWatcher, is missing on iPhones, which
  * would need the entries all the same.
+ *
+ * The same file in every app: a fix in one belongs in the others.
  */
 import { type RouterHistory, useRouter } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useRef } from "react";
 
 /** In an entry's state: how many things are open over the page there. */
-const OPEN = "calendarOpen";
+const OPEN = "appOpen";
 /** None of this leaves the page, so nobody has to be asked about it. */
 const UNASKED = { ignoreBlocker: true };
 /** How long a step in the history may take. A browser asked too often drops one. */
@@ -126,6 +128,9 @@ export function createBack(history: Entries, patience = PATIENCE_MS) {
       }
     } else if (!ours) {
       if (leaving && action.type === "PUSH") diverted = true;
+      // Connect copies the state of the entry before into one with another
+      // search. Nothing is open over a page that someone has just gone to.
+      if (action.type === "PUSH" && here.level > 0) write("replace", 0);
       // Someone went back, or somewhere else.
       while (open.length > here.level) open.pop()?.();
     }
@@ -166,13 +171,44 @@ export function createBack(history: Entries, patience = PATIENCE_MS) {
   };
 }
 
-const known = new WeakMap<Entries, ReturnType<typeof createBack>>();
+type Place = { href: string; state: object };
+type Restores = (to: { location: never }) => boolean;
+type Steps = {
+  options: { scrollRestoration?: boolean | Restores };
+  subscribe(
+    event: "onBeforeLoad",
+    listener: (event: { fromLocation?: Place; toLocation: Place }) => void,
+  ): unknown;
+};
 
-/** One for the page, whoever opens something. */
-export function backOf(history: Entries) {
-  let back = known.get(history);
-  if (!back) known.set(history, (back = createBack(history)));
-  return back;
+/**
+ * Connect's router remembers for each entry how far everything was scrolled,
+ * and brings that back after a step. Our entries never leave the page, so
+ * there everything has to stay where it is by now.
+ */
+export function stayPut(router: Steps): void {
+  let stays = false;
+  const isOurs = ({ state }: Place) => OPEN in state && Number(state[OPEN]) > 0;
+  router.subscribe("onBeforeLoad", ({ fromLocation: from, toLocation: to }) => {
+    stays = from?.href === to.href && (isOurs(from) || isOurs(to));
+  });
+  const { options } = router;
+  const { scrollRestoration: before } = options;
+  options.scrollRestoration = (to) =>
+    !stays && (typeof before === "function" ? before(to) : before === true);
+}
+
+type Back = ReturnType<typeof createBack>;
+const KEPT = Symbol.for("app-back");
+type Kept = Entries & { [KEPT]?: Back };
+
+/**
+ * One for the page, whoever opens something. Each app brings a copy of this
+ * file, and two of them would take each other's entries for spare ones. So it
+ * is kept with the history, where every copy finds it.
+ */
+export function backOf(history: Kept): Back {
+  return (history[KEPT] ??= createBack(history));
 }
 
 /**
@@ -180,13 +216,18 @@ export function backOf(history: Entries) {
  * asks first and what was open stays, a new `turn` makes "back" count again.
  */
 export function useBack(open: boolean, onClose: () => void, turn = 0): void {
-  const { history } = useRouter();
+  // Missing only where a test draws the app without Connect around it.
+  const router = useRouter({ warn: false }) as
+    | (Steps & { history: Kept })
+    | null;
   const close = useRef(onClose);
   useLayoutEffect(() => {
     close.current = onClose;
   });
   useEffect(() => {
-    const back = backOf(history);
+    if (!router) return;
+    if (!router.history[KEPT]) stayPut(router);
+    const back = backOf(router.history);
     return open ? back.cover(() => close.current()) : undefined;
-  }, [history, open, turn]);
+  }, [router, open, turn]);
 }
