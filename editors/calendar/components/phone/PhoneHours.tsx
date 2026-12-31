@@ -37,6 +37,7 @@ import {
 } from "../../lib/schedule.js";
 import { useNow } from "../../lib/use-now.js";
 import type { Plan } from "../../lib/use-plan.js";
+import { useSteady } from "../../lib/use-steady.js";
 import { useWeekStart } from "../../lib/week-start.js";
 import { EventChip, type OpenEntry } from "../EventChip.js";
 import { OffHours } from "../OffHours.js";
@@ -84,12 +85,9 @@ export function PhoneHours({
   nowTurn,
   onDate,
   onSidebar,
-  onOpen,
-  onPick,
   onMark,
   onHold,
-  onOpenPlan,
-  onSelectDay,
+  ...on
 }: {
   snapshot: CalendarSnapshot;
   view: "day" | "week";
@@ -112,6 +110,11 @@ export function PhoneHours({
 }) {
   const now = useNow();
   const firstDay = useWeekStart();
+  // A letter in the form or a held mark draws the calendar, but not its pages.
+  const onOpen = useSteady(on.onOpen);
+  const onPick = useSteady(on.onPick);
+  const onOpenPlan = useSteady(on.onOpenPlan);
+  const onSelectDay = useSteady(on.onSelectDay);
   const [anchor] = useState(() => startOfDay(date));
   const at = pagesBetween(anchor, date, view);
   const step = view === "week" ? 7 : 1;
