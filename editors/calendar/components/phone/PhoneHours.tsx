@@ -51,7 +51,11 @@ const LANE = 20;
 /** The dates above them. */
 const DATES = 56;
 
-const size = (minutes: number) => `calc(var(--hour) * ${minutes / 60})`;
+/**
+ * So many minutes as a part of the day. Not in heights of an hour: two fingers
+ * change that with every move, and the browser would go over every event.
+ */
+const size = (minutes: number) => `${(minutes / 1440) * 100}%`;
 
 function storedHour(): number {
   try {
@@ -112,12 +116,13 @@ export function PhoneHours({
   const at = pagesBetween(anchor, date, view);
   const step = view === "week" ? 7 : 1;
 
-  const root = useRef<HTMLDivElement>(null);
+  /** What scrolls: a whole day high. */
+  const grid = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const hour = useRef(storedHour());
   const setHour = (height: number) => {
     hour.current = height;
-    root.current?.style.setProperty("--hour", `${height}px`);
+    if (grid.current) grid.current.style.height = `${height * 24}px`;
   };
   const { surface, track, pages } = usePager(
     at,
@@ -137,14 +142,9 @@ export function PhoneHours({
       },
     },
   );
-  const [take] = useState(() => (element: HTMLDivElement | null) => {
-    root.current = element;
-    surface(element);
-    if (element) setHour(hour.current);
-  });
-
   // It opens on the working day, or a little before now.
   useLayoutEffect(() => {
+    setHour(hour.current);
     const from = Math.max(0, Math.min(new Date().getHours() - 1, 8));
     scroller.current?.scrollTo({ top: from * hour.current - 12 });
   }, []);
@@ -201,7 +201,7 @@ export function PhoneHours({
       : null;
 
   return (
-    <div ref={take} className="flex h-full flex-col select-none">
+    <div ref={surface} className="flex h-full flex-col select-none">
       <div
         className="relative ml-11 shrink-0 overflow-clip border-b border-(--cal-line) transition-[height] duration-200"
         style={{ height: DATES + lanes * LANE + (lanes ? 6 : 0) }}
@@ -231,10 +231,7 @@ export function PhoneHours({
         ref={scroller}
         className="min-h-0 flex-1 touch-pan-y overflow-x-clip overflow-y-auto overscroll-contain [scrollbar-width:none]"
       >
-        <div
-          className="flex"
-          style={{ height: "calc(var(--hour) * 24)", marginBottom: covered }}
-        >
+        <div ref={grid} className="flex" style={{ marginBottom: covered }}>
           <div className="relative w-11 shrink-0 text-[10px] text-(--cal-dim) tabular-nums">
             {Array.from({ length: 23 }, (_, index) => (
               <span
@@ -477,7 +474,7 @@ const HoursPage = memo(function HoursPage({
   );
   return (
     <div
-      className="absolute inset-y-0 grid w-full bg-[linear-gradient(to_bottom,var(--cal-line)_1px,transparent_1px)] bg-size-[100%_var(--hour)]"
+      className="absolute inset-y-0 grid w-full bg-[linear-gradient(to_bottom,var(--cal-line)_1px,transparent_1px)] bg-size-[100%_calc(100%/24)]"
       style={{
         ...lies(page),
         gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))`,
