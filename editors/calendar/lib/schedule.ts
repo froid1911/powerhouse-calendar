@@ -1,4 +1,5 @@
 /** Dates of the views, and the entries that each view shows. */
+import { overlapColumns } from "../../../lib/layout.js";
 import { fromWallClock, occurrences } from "../../../lib/recurrence.js";
 import type {
   CalendarEvent,
@@ -6,6 +7,7 @@ import type {
   Recurrence,
   Weekday,
 } from "./api.js";
+import { weekStart } from "./week-start.js";
 
 export type ScheduleView = "day" | "week" | "month" | "agenda";
 
@@ -49,23 +51,6 @@ const LOCALE = new Intl.DateTimeFormat(undefined, {
 export const LOCAL_TIMEZONE =
   new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 
-function firstWeekday(): number {
-  try {
-    const locale = new Intl.Locale(navigator.language) as Intl.Locale & {
-      getWeekInfo?: () => { firstDay: number };
-      weekInfo?: { firstDay: number };
-    };
-    return (
-      (locale.getWeekInfo?.() ?? locale.weekInfo ?? { firstDay: 1 }).firstDay %
-      7
-    );
-  } catch {
-    return 1;
-  }
-}
-
-export const WEEK_START = firstWeekday();
-
 const pad = (value: number) => String(value).padStart(2, "0");
 
 export function dateKey(date: Date): string {
@@ -89,11 +74,14 @@ export function addDays(date: Date, days: number): Date {
   );
 }
 
+/** A time on a day's clock, also on the days when the clocks change. */
+export const atMinute = (day: Date, minute: number) =>
+  new Date(day.getFullYear(), day.getMonth(), day.getDate(), 0, minute);
 export const addMinutes = (date: Date, minutes: number) =>
   new Date(date.getTime() + minutes * MINUTE);
 
 export function startOfWeek(date: Date): Date {
-  return addDays(startOfDay(date), -((date.getDay() - WEEK_START + 7) % 7));
+  return addDays(startOfDay(date), -((date.getDay() - weekStart() + 7) % 7));
 }
 
 export const isSameDay = (a: Date, b: Date) => dateKey(a) === dateKey(b);
@@ -148,7 +136,21 @@ export const formatShortDay = formatWith({
 });
 export const formatWeekday = formatWith({ weekday: "short" });
 export const formatMonth = formatWith({ month: "long", year: "numeric" });
+const formatLongMonth = formatWith({ month: "long" });
 export const formatShortMonth = formatWith({ month: "short" });
+
+/** "14:00", or "2 PM" where the clock has twelve hours. */
+export const formatHour =
+  LOCALE === "en-US" ? formatWith({ hour: "numeric" }) : formatTime;
+
+/** "6:30": only digits, where the room is narrow and the hours are written. */
+export const formatClock = (date: Date) =>
+  time
+    .formatToParts(date)
+    .filter(({ type }) => type !== "dayPeriod")
+    .map(({ value }) => value)
+    .join("")
+    .trim();
 
 export function formatRange(start: Date, end: Date): string {
   return `${formatTime(start)} – ${formatTime(end)}`;
@@ -162,16 +164,22 @@ export function formatDuration(minutes: number): string {
   return rounded % 60 ? `${hours} h ${rounded % 60} min` : `${hours} h`;
 }
 
-export function entryWhen(entry: Entry): string {
-  const lastDay = entry.event.allDay ? addDays(entry.end, -1) : entry.end;
-  const oneDay = isSameDay(entry.start, lastDay);
-  if (entry.event.allDay) {
+export function entryWhen(
+  entry: { start: Date; end: Date; allDay: boolean },
+  dayName = formatDay,
+): string {
+  const lastDay = entry.allDay ? addDays(entry.end, -1) : entry.end;
+  // Until midnight is still the same day.
+  const oneDay =
+    isSameDay(entry.start, lastDay) ||
+    entry.end.getTime() === addDays(startOfDay(entry.start), 1).getTime();
+  if (entry.allDay) {
     return oneDay
-      ? formatDay(entry.start)
+      ? dayName(entry.start)
       : `${formatShortDay(entry.start)} – ${formatShortDay(lastDay)}`;
   }
   return oneDay
-    ? `${formatDay(entry.start)}, ${formatRange(entry.start, entry.end)}`
+    ? `${dayName(entry.start)}, ${formatRange(entry.start, entry.end)}`
     : `${formatShortDay(entry.start)}, ${formatTime(entry.start)} – ${formatShortDay(entry.end)}, ${formatTime(entry.end)}`;
 }
 
@@ -182,6 +190,30 @@ export function viewTitle(date: Date, view: ScheduleView): string {
   const [first, last] = [days[0], days[6]];
   if (first.getMonth() === last.getMonth()) return formatMonth(first);
   return `${formatShortMonth(first)} – ${formatShortMonth(last)} ${last.getFullYear()}`;
+}
+
+/** The short title for a phone: the month, with its year when that is another. */
+export function monthTitle(date: Date, now = new Date()): string {
+  return date.getFullYear() === now.getFullYear()
+    ? formatLongMonth(date)
+    : `${formatShortMonth(date)} ${date.getFullYear()}`;
+}
+
+/** How many days, weeks or months lie from one date to another. */
+export function pagesBetween(
+  from: Date,
+  to: Date,
+  view: "day" | "week" | "month",
+): number {
+  if (view === "month")
+    return (
+      (to.getFullYear() - from.getFullYear()) * 12 +
+      to.getMonth() -
+      from.getMonth()
+    );
+  const first = view === "week" ? startOfWeek : startOfDay;
+  const days = Math.round((first(to).getTime() - first(from).getTime()) / DAY);
+  return view === "week" ? Math.round(days / 7) : days;
 }
 
 /** An all-day event is stored as whole UTC days and means those dates everywhere. */
@@ -304,4 +336,76 @@ export function initials(name: string): string {
       ? words[0][0] + words[words.length - 1][0]
       : name.slice(0, 1);
   return letters.toUpperCase();
+}
+
+const minutesOf = (date: Date) => date.getHours() * 60 + date.getMinutes();
+
+/** What of a range lies in one day, in minutes from its midnight, or null. */
+export function partOf(
+  range: { start: Date; end: Date },
+  day: Date,
+): { start: number; end: number } | null {
+  const next = addDays(day, 1);
+  if (range.start >= next || range.end <= day) return null;
+  return {
+    start: range.start < day ? 0 : minutesOf(range.start),
+    end: range.end >= next ? 1440 : minutesOf(range.end),
+  };
+}
+
+/** All-day entries of some days: each spans its days in the first free row. */
+export function bannersOf(entries: readonly Entry[], days: readonly Date[]) {
+  const banners = entries.filter(isBanner).map((entry) => ({
+    entry,
+    start: Math.max(
+      0,
+      days.findIndex((day) => addDays(day, 1) > entry.start),
+    ),
+    end: days.filter((day) => day < entry.end).length,
+  }));
+  const slots = overlapColumns(banners);
+  return banners.map((banner, index) => ({
+    ...banner,
+    lane: slots[index].column,
+  }));
+}
+
+/**
+ * What of the all-day entries fits in so many rows, and how many more each day
+ * has. Their number takes the last row on that day.
+ */
+export function inRows<Banner extends Record<"lane" | "start" | "end", number>>(
+  banners: readonly Banner[],
+  rows: number,
+  days: number,
+): { shown: Banner[]; more: number[] } {
+  const covers = (index: number) => (banner: Banner) =>
+    banner.start <= index && banner.end > index;
+  const isFull = Array.from({ length: days }, (_, index) =>
+    banners.filter(covers(index)).some(({ lane }) => lane >= rows),
+  );
+  const fits = ({ lane, start, end }: Banner) =>
+    lane < rows - 1 ||
+    (lane === rows - 1 && !isFull.slice(start, end).includes(true));
+  const left = banners.filter((banner) => !fits(banner));
+  return {
+    shown: banners.filter(fits),
+    more: isFull.map((_, index) => left.filter(covers(index)).length),
+  };
+}
+
+/** The timed entries of one day, those at the same time beside each other. */
+export function laidOut(entries: readonly Entry[], day: Date, shortest = 25) {
+  const parts = entries.flatMap((entry) => {
+    const part = isBanner(entry) ? null : partOf(entry, day);
+    return part ? [{ entry, ...part }] : [];
+  });
+  // A short event still takes the height of one line.
+  const slots = overlapColumns(
+    parts.map(({ start, end }) => ({
+      start,
+      end: Math.max(end, start + shortest),
+    })),
+  );
+  return parts.map((part, index) => ({ ...part, ...slots[index] }));
 }

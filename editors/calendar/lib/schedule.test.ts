@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CalendarEvent } from "./api.js";
-import { dateOf, entryAt, initials } from "./schedule.js";
+import { atMinute, dateOf, entryAt, initials, inRows } from "./schedule.js";
 
 const event = (more: Partial<CalendarEvent> = {}) =>
   ({
@@ -57,4 +57,22 @@ describe("initials", () => {
     expect(initials("Anna (guest)")).toBe("A");
     expect(initials("Olive")).toBe("O");
   });
+});
+
+it("says how many whole-day events don't fit, on each of their days", () => {
+  const away = [0, 1, 2].map((lane) => ({ lane, start: 0, end: 5 }));
+  const { shown, more } = inRows(
+    [...away, { lane: 3, start: 0, end: 1 }],
+    3,
+    7,
+  );
+  expect(shown).toEqual(away.slice(0, 2));
+  expect(more).toEqual([2, 1, 1, 1, 1, 0, 0]);
+  expect(inRows(away, 3, 7)).toEqual({ shown: away, more: Array(7).fill(0) });
+});
+
+it("takes a time from the clock on the day the clocks change", () => {
+  // Whatever the zone, 14:00 is 14:00 on each day of a year.
+  for (let day = 1; day <= 365; day++)
+    expect(atMinute(new Date(2027, 0, day), 14 * 60).getHours()).toBe(14);
 });

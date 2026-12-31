@@ -1,0 +1,87 @@
+import { expect, it } from "vitest";
+import {
+  formOf,
+  inputOf,
+  isTouched,
+  problemOf,
+  rangeOf,
+  withAllDay,
+  withRange,
+  withStart,
+} from "./event-form.js";
+
+const start = new Date("2027-01-06T10:00");
+const end = new Date("2027-01-06T11:00");
+const me = { id: "0xme", name: "Me", email: null };
+const form = formOf({ start, end, allDay: false, guests: [me] }, true);
+
+it("starts as an event with a room, a reminder and oneself", () => {
+  expect(form).toMatchObject({
+    ...{ title: "", conference: "ROOM", reminder: "10" },
+    ...{ startDate: "2027-01-06", startTime: "10:00", endTime: "11:00" },
+  });
+  expect(rangeOf(form)).toEqual({ start, end });
+  expect(
+    formOf({ start, end, allDay: false, guests: [] }, false),
+  ).toHaveProperty("conference", "NONE");
+});
+
+it("keeps the length when the start changes, and waits for a whole date", () => {
+  const later = withStart(form, "2027-01-08", "23:30");
+  expect([later.endDate, later.endTime]).toEqual(["2027-01-09", "00:30"]);
+  expect(withStart(form, "", "10:00")).toMatchObject({ endTime: "11:00" });
+  expect(rangeOf(withStart(form, "", "10:00"))).toBeNull();
+});
+
+it("counts the last whole day in full, and gives it hours again", () => {
+  const days = withAllDay({ ...form, endDate: "2027-01-07" }, true);
+  expect(rangeOf(days)).toEqual({
+    start: new Date("2027-01-06T00:00"),
+    end: new Date("2027-01-08T00:00"),
+  });
+  const day = formOf(
+    {
+      start: new Date("2027-01-06T00:00"),
+      end: new Date("2027-01-07T00:00"),
+      ...{ allDay: true, guests: [] },
+    },
+    true,
+  );
+  expect(day.endDate).toBe("2027-01-06");
+  expect(withAllDay(day, false)).toMatchObject({
+    ...{ startTime: "09:00", endTime: "10:00" },
+  });
+});
+
+it("asks before typed words go, not before a time does", () => {
+  const moved = withRange(form, {
+    start: end,
+    end: new Date("2027-01-06T12:00"),
+  });
+  expect(isTouched(moved, form, true)).toBe(false);
+  expect(isTouched(moved, form, false)).toBe(true);
+  expect(isTouched({ ...moved, title: "Lunch" }, form, true)).toBe(true);
+});
+
+it("says what is wrong, and hands over what is right", () => {
+  expect(problemOf({ ...form, endTime: "09:00" })).toMatch(/ends before/);
+  const link = { ...form, conference: "LINK" as const, conferenceUrl: "zoom" };
+  expect(problemOf(link)).toMatch(/full link/);
+  expect(problemOf(form)).toBeNull();
+  const anna = {
+    id: "mailto:anna@a.example",
+    name: "anna",
+    email: "anna@a.example",
+  };
+  expect(
+    inputOf(
+      { ...form, title: "  ", guests: [me, anna] },
+      { start, end },
+      "UTC",
+    ),
+  ).toMatchObject({
+    ...{ title: "Untitled", startAt: start.toISOString(), timezone: "UTC" },
+    ...{ attendeeIds: ["0xme"], guestEmails: ["anna@a.example"] },
+    ...{ reminderMinutes: 10, recurrence: null, conferenceUrl: null },
+  });
+});

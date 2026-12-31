@@ -1,17 +1,14 @@
 import { useState } from "react";
 import type { Weekday } from "../lib/api.js";
 import { rememberProfile } from "../lib/identity.js";
-import { WEEK_START, WEEKDAY_NAMES } from "../lib/schedule.js";
+import { WEEKDAY_NAMES } from "../lib/schedule.js";
 import type { Calendar } from "../lib/use-calendar.js";
+import { setWeekStart, useWeekStart, WEEK_STARTS } from "../lib/week-start.js";
 import { MembersSection } from "./MembersSection.js";
 import { Button, Dialog, Field, Input, Select } from "./ui.js";
 
 const DURATIONS = [15, 25, 30, 45, 50, 60, 90, 120];
 const TIMEZONES = Intl.supportedValuesOf("timeZone");
-const WEEK = Array.from(
-  { length: 7 },
-  (_, index) => WEEKDAY_NAMES[(index + WEEK_START) % 7],
-);
 
 const toTime = (minutes: number) =>
   `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
@@ -42,6 +39,12 @@ export function SettingsDialog({
   const [to, setTo] = useState(toTime(work[0]?.endMinutes ?? 17 * 60));
   const [myName, setMyName] = useState(me?.name ?? identity.name);
   const [email, setEmail] = useState(me?.email ?? "");
+  const weekStart = useWeekStart();
+  const [firstDay, setFirstDay] = useState(weekStart);
+  const week = Array.from(
+    { length: 7 },
+    (_, index) => WEEKDAY_NAMES[(index + firstDay) % 7],
+  );
   const [saving, setSaving] = useState(false);
   const typed = JSON.stringify([
     name,
@@ -52,6 +55,7 @@ export function SettingsDialog({
     to,
     myName,
     email,
+    firstDay,
   ]);
   const [untouched] = useState(typed);
   if (!snapshot) return null;
@@ -62,6 +66,7 @@ export function SettingsDialog({
   async function save() {
     if (!snapshot) return;
     setSaving(true);
+    setWeekStart(firstDay);
     let saved = true;
     if (
       me &&
@@ -131,30 +136,44 @@ export function SettingsDialog({
       }
     >
       <div className="space-y-8">
-        {me && (
-          <section>
-            <h3 className="mb-3 font-medium">You</h3>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Name">
-                <Input
-                  value={myName}
-                  maxLength={80}
-                  onChange={(change) => setMyName(change.target.value)}
-                />
-              </Field>
-              <Field
-                label="Email"
-                hint="Invitations to this address show up as yours."
+        <section>
+          <h3 className="mb-3 font-medium">You</h3>
+          <div className="grid gap-4 sm:grid-cols-2">
+            {me && (
+              <>
+                <Field label="Name">
+                  <Input
+                    value={myName}
+                    maxLength={80}
+                    onChange={(change) => setMyName(change.target.value)}
+                  />
+                </Field>
+                <Field
+                  label="Email"
+                  hint="Invitations to this address show up as yours."
+                >
+                  <Input
+                    type="email"
+                    value={email}
+                    onChange={(change) => setEmail(change.target.value)}
+                  />
+                </Field>
+              </>
+            )}
+            <Field label="Week starts on" hint="Only for you, on this device.">
+              <Select
+                value={firstDay}
+                onChange={(change) => setFirstDay(Number(change.target.value))}
               >
-                <Input
-                  type="email"
-                  value={email}
-                  onChange={(change) => setEmail(change.target.value)}
-                />
-              </Field>
-            </div>
-          </section>
-        )}
+                {WEEK_STARTS.map((day) => (
+                  <option key={day.value} value={day.value}>
+                    {day.label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          </div>
+        </section>
         <fieldset disabled={!manages} className="disabled:opacity-60">
           <h3 className="mb-3 font-medium">Calendar</h3>
           <div className="grid gap-4 sm:grid-cols-2">
@@ -199,7 +218,7 @@ export function SettingsDialog({
             <span className="mb-1.5 block font-medium">Working hours</span>
             <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
               <div className="flex gap-1">
-                {WEEK.map((day) => (
+                {week.map((day) => (
                   <button
                     key={day}
                     type="button"

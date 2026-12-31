@@ -1,25 +1,32 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
-import { overlapColumns } from "../../../lib/layout.js";
 import type { CalendarSnapshot } from "../lib/api.js";
+import type { Range } from "../lib/event-form.js";
+import { revealed, SNAP } from "../lib/mark.js";
 import {
   addDays,
   addMinutes,
+  atMinute,
+  bannersOf,
   dateKey,
   entriesBetween,
   formatRange,
   formatTime,
   formatWeekday,
-  isBanner,
   isSameDay,
-  startOfDay,
+  laidOut,
+  partOf,
   workingHours,
   type Entry,
 } from "../lib/schedule.js";
 import { useNow } from "../lib/use-now.js";
+import type { Plan } from "../lib/use-plan.js";
 import { EventChip, type OpenEntry } from "./EventChip.js";
+import { OffHours } from "./OffHours.js";
+import { PlanMark } from "./PlanMark.js";
 
 const HOUR = 52;
-const SNAP = 15;
+/** What the half-open card covers at the end of the hours. */
+const CARD = 240;
 const DAY_MINUTES = 1440;
 /** A press that moves less than this is a click. */
 const DRAG_PX = 5;
@@ -28,6 +35,8 @@ const minutesOf = (date: Date) => date.getHours() * 60 + date.getMinutes();
 const clamp = (value: number, low: number, high: number) =>
   Math.min(high, Math.max(low, value));
 const snap = (minutes: number) => Math.round(minutes / SNAP) * SNAP;
+const px = (minutes: number) => (minutes / 60) * HOUR;
+const size = (minutes: number) => `${px(minutes)}px`;
 
 type Drag = {
   kind: "create" | "move" | "resize";
@@ -47,20 +56,29 @@ export function TimeGrid({
   snapshot,
   days,
   me,
+  plan,
   canCreate,
   canEdit,
   onOpen,
   onCreate,
+  onMark,
+  onOpenPlan,
   onMove,
   onSelectDay,
 }: {
   snapshot: CalendarSnapshot;
   days: Date[];
   me: string;
+  /** The event that is being planned, whose time is marked. */
+  plan: Plan | null;
   canCreate: boolean;
   canEdit: (entry: Entry) => boolean;
   onOpen: OpenEntry;
+  /** Marks a time for a new event. */
   onCreate: (start: Date, end: Date, allDay: boolean) => void;
+  /** The mark was moved, or made longer or shorter. */
+  onMark: (range: Range) => void;
+  onOpenPlan: () => void;
   /** Moves an entry to a new range. */
   onMove: (entry: Entry, start: Date, end: Date) => void;
   onSelectDay: (day: Date) => void;
@@ -80,22 +98,23 @@ export function TimeGrid({
       ),
     [snapshot.events, days],
   );
-  // Each banner spans its days, in the first row that is free on all of them.
-  const banners = entries.filter(isBanner).map((entry) => ({
-    entry,
-    start: Math.max(
-      0,
-      days.findIndex((day) => addDays(day, 1) > entry.start),
-    ),
-    end: days.filter((day) => day < entry.end).length,
-  }));
-  const slots = overlapColumns(banners);
-  const spans = banners.map((banner, index) => ({
-    ...banner,
-    lane: slots[index].column,
-  }));
-  const lanes = Math.max(1, ...slots.map((slot) => slot.column + 1));
-  const timed = entries.filter((entry) => !isBanner(entry));
+  const spans = bannersOf(entries, days);
+  const marked = plan && !plan.form.allDay ? plan : null;
+  const markedDays = plan?.form.allDay
+    ? days.flatMap((day, index) =>
+        day >= plan.range.start && day < plan.range.end ? [index] : [],
+      )
+    : [];
+  // Its row is the first one that is free on all its days.
+  let markedLane = 0;
+  const isTaken = (lane: number) =>
+    spans.some(
+      (span) =>
+        span.lane === lane &&
+        markedDays.some((index) => index >= span.start && index < span.end),
+    );
+  while (isTaken(markedLane)) markedLane++;
+  const lanes = Math.max(markedLane + 1, ...spans.map((span) => span.lane + 1));
 
   // The view opens on the working day, or a little before now.
   useEffect(() => {
@@ -103,25 +122,47 @@ export function TimeGrid({
     scroller.current?.scrollTo({ top: Math.max(0, hour) * HOUR - 12 });
   }, []);
 
-  function locate(event: PointerEvent): { day: number; minute: number } {
+  // The card comes from below, and what was marked stays in sight.
+  const markedId = marked?.id;
+  useEffect(() => {
+    const [area, grid] = [scroller.current, columns.current];
+    if (!marked || !area || !grid) return;
+    const day = days.find((shown) => partOf(marked.range, shown));
+    const part = day && partOf(marked.range, day);
+    if (!part) return;
+    const head = grid.offsetTop;
+    const top = revealed(
+      { top: px(part.start), bottom: px(part.end) },
+      {
+        top: area.scrollTop,
+        height: area.clientHeight - head,
+        covered: CARD,
+      },
+    );
+    if (top !== null) area.scrollTo({ top, behavior: "smooth" });
+    // Only when it is marked, not while it is moved.
+  }, [markedId]);
+
+  function locateAt(x: number, y: number): { day: number; minute: number } {
     const box = columns.current?.getBoundingClientRect();
     if (!box) return { day: 0, minute: 0 };
     const day = clamp(
-      Math.floor(((event.clientX - box.left) / box.width) * days.length),
+      Math.floor(((x - box.left) / box.width) * days.length),
       0,
       days.length - 1,
     );
     return {
       day,
-      minute: clamp(((event.clientY - box.top) / HOUR) * 60, 0, DAY_MINUTES),
+      minute: clamp(((y - box.top) / HOUR) * 60, 0, DAY_MINUTES),
     };
   }
+  const locate = (event: PointerEvent) =>
+    locateAt(event.clientX, event.clientY);
 
   function begin(event: PointerEvent, kind: Drag["kind"], entry?: Entry) {
     if (event.button !== 0 || event.pointerType === "touch") return;
     const at = locate(event);
-    const from =
-      entry?.start ?? addMinutes(startOfDay(days[at.day]), snap(at.minute));
+    const from = entry?.start ?? atMinute(days[at.day], snap(at.minute));
     setDrag({
       kind,
       entry,
@@ -143,15 +184,14 @@ export function TimeGrid({
       DRAG_PX;
     if (!drag.active && !far) return;
     const at = locate(event);
-    const midnight = startOfDay(days[drag.day]);
     if (drag.kind === "create") {
       const low = Math.floor(Math.min(drag.minute, at.minute) / SNAP) * SNAP;
       const high = Math.ceil(Math.max(drag.minute, at.minute) / SNAP) * SNAP;
       setDrag({
         ...drag,
         active: true,
-        from: addMinutes(midnight, low),
-        to: addMinutes(midnight, Math.max(high, low + SNAP)),
+        from: atMinute(days[drag.day], low),
+        to: atMinute(days[drag.day], Math.max(high, low + SNAP)),
       });
       return;
     }
@@ -180,9 +220,11 @@ export function TimeGrid({
     if (!drag) return;
     setDrag(null);
     if (!drag.active) {
+      // The press only clears what is planned (CalendarApp).
+      if (plan) return;
       if (drag.kind === "create") {
-        const from = addMinutes(
-          startOfDay(days[drag.day]),
+        const from = atMinute(
+          days[drag.day],
           Math.floor(drag.minute / 30) * 30,
         );
         onCreate(
@@ -200,7 +242,9 @@ export function TimeGrid({
       return;
     }
     justDragged.current = true;
-    if (drag.kind === "create") onCreate(drag.from, drag.to, false);
+    if (drag.kind === "create" && plan)
+      onMark({ start: drag.from, end: drag.to });
+    else if (drag.kind === "create") onCreate(drag.from, drag.to, false);
     else if (drag.entry) onMove(drag.entry, drag.from, drag.to);
   }
 
@@ -209,8 +253,16 @@ export function TimeGrid({
   };
 
   return (
-    <div ref={scroller} className="h-full overflow-auto overscroll-contain">
-      <div className={days.length > 1 ? "min-w-[44rem]" : ""}>
+    <div
+      ref={scroller}
+      data-grid=""
+      className="h-full overflow-auto overscroll-contain"
+    >
+      {/* The room below the hours goes slowly, or the evening would jump. */}
+      <div
+        className={`${days.length > 1 ? "min-w-[44rem]" : ""} ${plan ? "" : "motion-safe:transition-[padding-bottom] motion-safe:duration-200"}`}
+        style={{ paddingBottom: plan ? CARD : 0 }}
+      >
         <div className="sticky top-0 z-20 flex border-b border-(--cal-line) bg-(--cal-surface)">
           <div className="w-16 shrink-0" />
           <div className="min-w-0 flex-1">
@@ -256,6 +308,21 @@ export function TimeGrid({
                   className="-mb-1 border-l border-(--cal-line)"
                 />
               ))}
+              {markedDays.length > 0 && (
+                <button
+                  type="button"
+                  data-mark=""
+                  aria-label="Planned for the whole day. Open the form"
+                  onClick={onOpenPlan}
+                  className="z-10 mr-1.5 ml-0.5 min-h-5 truncate rounded-md border-2 border-(--cal-accent) bg-(--cal-surface) px-1.5 text-left text-xs leading-4 font-medium"
+                  style={{
+                    gridColumn: `${markedDays[0] + 1} / ${markedDays[markedDays.length - 1] + 2}`,
+                    gridRow: markedLane + 1,
+                  }}
+                >
+                  {plan?.form.title || "All day"}
+                </button>
+              )}
               {spans.map((span) => (
                 <EventChip
                   key={span.entry.key}
@@ -289,7 +356,7 @@ export function TimeGrid({
           </div>
           <div
             ref={columns}
-            className={`relative grid min-w-0 flex-1 ${drag?.active ? "cursor-grabbing select-none" : ""}`}
+            className={`relative isolate grid min-w-0 flex-1 ${drag?.active ? "cursor-grabbing select-none" : ""}`}
             style={{ ...template, height: HOUR * 24 }}
             onPointerDown={(event) => canCreate && begin(event, "create")}
             onPointerMove={track}
@@ -314,7 +381,7 @@ export function TimeGrid({
               );
               const half =
                 Math.floor((event.clientY - box.top) / (HOUR / 2)) * 30;
-              const from = addMinutes(startOfDay(days[day]), half);
+              const from = atMinute(days[day], half);
               onCreate(
                 from,
                 addMinutes(from, snapshot.defaultDurationMinutes),
@@ -332,7 +399,7 @@ export function TimeGrid({
                     ? workingHours(snapshot, day)
                     : null
                 }
-                entries={timed}
+                entries={entries}
                 me={me}
                 drag={drag}
                 canEdit={canEdit}
@@ -340,6 +407,29 @@ export function TimeGrid({
                 onBegin={begin}
               />
             ))}
+            {marked && (
+              <PlanMark
+                range={marked.range}
+                days={days}
+                size={size}
+                locate={locateAt}
+                scroller={scroller}
+                covered={CARD}
+                onRange={onMark}
+                onOpen={onOpenPlan}
+              >
+                <span
+                  className={
+                    marked.range.end < addMinutes(marked.range.start, 45)
+                      ? "block truncate"
+                      : "[overflow-wrap:anywhere]"
+                  }
+                >
+                  {marked.form.title ||
+                    formatRange(marked.range.start, marked.range.end)}
+                </span>
+              </PlanMark>
+            )}
           </div>
         </div>
       </div>
@@ -369,23 +459,8 @@ function DayColumn({
   onBegin: (event: PointerEvent, kind: Drag["kind"], entry?: Entry) => void;
 }) {
   const next = addDays(day, 1);
-  // An event over midnight shows its part in each day.
-  const parts = entries
-    .filter((entry) => entry.start < next && entry.end > day)
-    .map((entry) => ({
-      entry,
-      start: entry.start < day ? 0 : minutesOf(entry.start),
-      end: entry.end >= next ? DAY_MINUTES : minutesOf(entry.end),
-    }));
-  // A short event still takes the height of one line.
-  const slots = overlapColumns(
-    parts.map((part) => ({
-      start: part.start,
-      end: Math.max(part.end, part.start + 25),
-    })),
-  );
+  const parts = laidOut(entries, day);
   const ghost = drag?.active && drag.from < next && drag.to > day ? drag : null;
-  const px = (minutes: number) => (minutes / 60) * HOUR;
 
   return (
     <div
@@ -395,13 +470,19 @@ function DayColumn({
         backgroundSize: `100% ${HOUR}px`,
       }}
     >
-      {hours && <OffHours hours={hours} px={px} />}
-      {parts.map((part, index) => {
-        const { entry } = part;
-        const { column, columns } = slots[index];
+      {hours && <OffHours hours={hours} size={size} />}
+      {parts.map((part) => {
+        const { entry, column, columns } = part;
         const height = Math.max(22, px(part.end - part.start) - 2);
         const editable = canEdit(entry);
         const short = height < 40;
+        // The title's second line and the time just fit into an hour.
+        const look = short
+          ? "flex items-center gap-1.5 py-0"
+          : height < 56
+            ? "flex flex-col pt-0.5 leading-[15px]!"
+            : "flex flex-col py-1";
+        const lines = height < 47 ? "line-clamp-1" : "line-clamp-2";
         return (
           <EventChip
             key={entry.key}
@@ -412,7 +493,7 @@ function DayColumn({
               event.stopPropagation();
               if (editable) onBegin(event, "move", entry);
             }}
-            className={`absolute rounded-lg px-2 ${short ? "flex items-center gap-1.5 py-0" : "flex flex-col py-1"} ${drag?.active && drag.entry?.key === entry.key ? "opacity-40" : ""} ${entry.end < now ? "saturate-50" : ""}`}
+            className={`absolute rounded-lg px-2 ${look} ${drag?.active && drag.entry?.key === entry.key ? "opacity-40" : ""} ${entry.end < now ? "saturate-50" : ""}`}
             style={{
               top: px(part.start) + 1,
               height,
@@ -420,9 +501,7 @@ function DayColumn({
               width: `calc(${100 / columns}% - 6px)`,
             }}
           >
-            <span
-              className={`font-semibold ${short ? "truncate" : "line-clamp-2"}`}
-            >
+            <span className={`font-semibold ${short ? "truncate" : lines}`}>
               {entry.event.title}
             </span>
             <span className="truncate opacity-85">
@@ -472,28 +551,4 @@ function DayColumn({
       )}
     </div>
   );
-}
-
-function OffHours({
-  hours,
-  px,
-}: {
-  hours: Array<{ start: number; end: number }>;
-  px: (minutes: number) => number;
-}) {
-  const gaps: Array<{ start: number; end: number }> = [];
-  let from = 0;
-  for (const range of [...hours].sort((a, b) => a.start - b.start)) {
-    if (range.start > from)
-      gaps.push({ start: from, end: Math.min(range.start, DAY_MINUTES) });
-    from = Math.max(from, range.end);
-  }
-  if (from < DAY_MINUTES) gaps.push({ start: from, end: DAY_MINUTES });
-  return gaps.map((gap) => (
-    <div
-      key={gap.start}
-      className="pointer-events-none absolute inset-x-0 bg-(--cal-off)"
-      style={{ top: px(gap.start), height: px(gap.end - gap.start) }}
-    />
-  ));
 }

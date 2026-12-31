@@ -1,0 +1,54 @@
+/** Sideways swipes on what has no pages: the sidebar, and the agenda. */
+import { useLayoutEffect, useRef, useState } from "react";
+import { EDGE_SWIPE, wayOf } from "./touch.js";
+
+export type Swipe = "left" | "right";
+
+/** Returns the ref of what can be swiped. */
+export function useSwipe(onSwipe: (swipe: Swipe) => void) {
+  const act = useRef(onSwipe);
+  useLayoutEffect(() => {
+    act.current = onSwipe;
+  });
+  const [follow] = useState(() => (area: HTMLElement | null) => {
+    if (!area) return;
+    let from: { x: number; y: number } | null = null;
+    let isSide = false;
+    const left = new AbortController();
+    const { signal } = left;
+    const stop = () => void (from = null);
+    area.addEventListener(
+      "touchstart",
+      ({ touches }) => {
+        isSide = false;
+        const [touch] = Array.from(touches);
+        from =
+          touches.length === 1 ? { x: touch.clientX, y: touch.clientY } : null;
+      },
+      { signal, passive: true },
+    );
+    area.addEventListener(
+      "touchmove",
+      (event) => {
+        if (!from) return;
+        const [touch] = Array.from(event.touches);
+        const dx = touch.clientX - from.x;
+        const way = isSide ? "side" : wayOf(dx, touch.clientY - from.y);
+        if (way === "up") return stop();
+        if (way !== "side") return;
+        isSide = true;
+        // Else the browser takes a quick swipe for a scroll, and the tap that
+        // follows it only for a halt.
+        if (event.cancelable) event.preventDefault();
+        if (Math.abs(dx) < EDGE_SWIPE) return;
+        stop();
+        act.current(dx > 0 ? "right" : "left");
+      },
+      { signal, passive: false },
+    );
+    area.addEventListener("touchend", stop, { signal });
+    area.addEventListener("touchcancel", stop, { signal });
+    return () => left.abort();
+  });
+  return follow;
+}

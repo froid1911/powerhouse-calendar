@@ -17,6 +17,7 @@ import {
   type Entry,
 } from "../lib/schedule.js";
 import { useNow } from "../lib/use-now.js";
+import { useWeekStart } from "../lib/week-start.js";
 import { answerOf } from "./EventChip.js";
 import { Icon } from "./icons.js";
 import { Avatar, Button, IconButton } from "./ui.js";
@@ -73,42 +74,64 @@ export function Sidebar({
       </div>
       <UpNext snapshot={snapshot} me={me} onJoin={onJoin} />
       <MiniMonth date={date} onDate={onDate} />
-      <section>
-        <h2 className="mb-1.5 px-2 text-sm font-medium">People</h2>
-        <ul>
-          {snapshot.members.map((member) => (
-            <li key={member.id}>
-              <button
-                type="button"
-                disabled={!canCreate || member.id === me}
-                title={
-                  member.id === me
-                    ? undefined
-                    : `Plan an event with ${member.name}`
-                }
-                onClick={() => onInvite(member.id)}
-                className="flex w-full items-center gap-3 rounded-xl px-2 py-1.5 text-left text-sm enabled:hover:bg-(--cal-hover)"
-              >
-                <Avatar
-                  id={member.id}
-                  name={member.name}
-                  className="size-7 text-[11px]"
-                />
-                <span className="truncate">
-                  {member.name}
-                  {member.id === me && " (you)"}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      </section>
+      <People
+        snapshot={snapshot}
+        me={me}
+        canCreate={canCreate}
+        onInvite={onInvite}
+      />
     </div>
   );
 }
 
+/** The members, each a press away from an event with them. */
+export function People({
+  snapshot,
+  me,
+  canCreate,
+  onInvite,
+}: {
+  snapshot: CalendarSnapshot;
+  me: string;
+  canCreate: boolean;
+  onInvite: (memberId: string) => void;
+}) {
+  return (
+    <section>
+      <h2 className="mb-1.5 px-2 text-sm font-medium">People</h2>
+      <ul>
+        {snapshot.members.map((member) => (
+          <li key={member.id}>
+            <button
+              type="button"
+              disabled={!canCreate || member.id === me}
+              title={
+                member.id === me
+                  ? undefined
+                  : `Plan an event with ${member.name}`
+              }
+              onClick={() => onInvite(member.id)}
+              className="flex w-full items-center gap-3 rounded-xl px-2 py-1.5 text-left text-sm enabled:hover:bg-(--cal-hover)"
+            >
+              <Avatar
+                id={member.id}
+                name={member.name}
+                className="size-7 text-[11px]"
+              />
+              <span className="truncate">
+                {member.name}
+                {member.id === me && " (you)"}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 /** The next event the reader takes part in, with its countdown. */
-function UpNext({
+export function UpNext({
   snapshot,
   me,
   onJoin,
@@ -156,13 +179,17 @@ function UpNext({
   );
 }
 
-function MiniMonth({
+export function MiniMonth({
   date,
+  isLarge = false,
   onDate,
 }: {
   date: Date;
+  /** Under a finger. */
+  isLarge?: boolean;
   onDate: (date: Date) => void;
 }) {
+  const firstDay = useWeekStart();
   const [shown, setShown] = useState(date);
   const [followed, setFollowed] = useState(date);
   // The small month follows the main view, and can be paged on its own.
@@ -170,7 +197,7 @@ function MiniMonth({
     setFollowed(date);
     setShown(date);
   }
-  const days = useMemo(() => monthDays(shown), [shown]);
+  const days = useMemo(() => monthDays(shown), [shown, firstDay]);
   const today = new Date();
   return (
     <section aria-label="Pick a date">
@@ -180,18 +207,20 @@ function MiniMonth({
           <IconButton
             icon="left"
             label="Previous month"
-            className="size-8 text-sm"
+            className={isLarge ? "size-11" : "size-8 text-sm"}
             onClick={() => setShown(shiftDate(shown, "month", -1))}
           />
           <IconButton
             icon="right"
             label="Next month"
-            className="size-8 text-sm"
+            className={isLarge ? "size-11" : "size-8 text-sm"}
             onClick={() => setShown(shiftDate(shown, "month", 1))}
           />
         </div>
       </div>
-      <div className="mt-1 grid grid-cols-7 place-items-center gap-y-0.5 text-xs tabular-nums">
+      <div
+        className={`mt-1 grid grid-cols-7 place-items-center gap-y-0.5 tabular-nums ${isLarge ? "text-sm" : "text-xs"}`}
+      >
         {days.slice(0, 7).map((day) => (
           <span key={day.getDay()} className="py-1 text-(--cal-dim)">
             {formatWeekday(day).slice(0, 1)}
@@ -207,7 +236,7 @@ function MiniMonth({
               aria-label={formatDay(day)}
               aria-pressed={selected}
               onClick={() => onDate(day)}
-              className={`grid size-8 place-items-center rounded-full ${
+              className={`grid place-items-center rounded-full ${isLarge ? "size-10" : "size-8"} ${
                 isToday
                   ? "bg-(--cal-accent) font-semibold text-(--cal-on-accent)"
                   : selected

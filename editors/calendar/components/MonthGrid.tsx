@@ -1,8 +1,8 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { CalendarSnapshot } from "../lib/api.js";
+import { revealed } from "../lib/mark.js";
 import {
   addDays,
-  addMinutes,
   dateKey,
   entriesBetween,
   formatDay,
@@ -12,37 +12,76 @@ import {
   isSameDay,
   monthDays,
 } from "../lib/schedule.js";
+import type { Plan } from "../lib/use-plan.js";
+import { useWeekStart } from "../lib/week-start.js";
 import { EventChip, type OpenEntry } from "./EventChip.js";
 
 const VISIBLE = 3;
+/** What the half-open card covers at the end of the month, as in TimeGrid. */
+const CARD = 240;
 
 export function MonthGrid({
   snapshot,
   date,
   me,
-  canCreate,
+  plan,
+  isSmall = false,
   onOpen,
-  onCreate,
+  onPick,
+  onOpenPlan,
   onSelectDay,
 }: {
   snapshot: CalendarSnapshot;
   date: Date;
   me: string;
-  canCreate: boolean;
+  /** The event that is being planned: its days are marked. */
+  plan: Plan | null;
+  /** On a phone, where a day has room for little more than the names. */
+  isSmall?: boolean;
   onOpen: OpenEntry;
-  onCreate: (start: Date, end: Date, allDay: boolean) => void;
+  /** A day was pressed, beside its events. */
+  onPick: (day: Date) => void;
+  /** A marked day was pressed. */
+  onOpenPlan?: () => void;
   onSelectDay: (day: Date) => void;
 }) {
-  const days = useMemo(() => monthDays(date), [date]);
+  const firstDay = useWeekStart();
+  const days = useMemo(() => monthDays(date), [date, firstDay]);
   const entries = useMemo(
     () => entriesBetween(snapshot.events, days[0], addDays(days[41], 1)),
     [snapshot.events, days],
   );
   const today = new Date();
+  const scroller = useRef<HTMLDivElement>(null);
+  const cells = useRef<HTMLDivElement>(null);
+  const isPlanned = (day: Date) =>
+    Boolean(plan && plan.range.start < addDays(day, 1) && plan.range.end > day);
 
-  return (
-    <div className="flex h-full min-h-[34rem] flex-col">
-      <div className="grid grid-cols-7">
+  // The card comes from below, and the marked day stays in sight.
+  const planId = plan?.id;
+  useEffect(() => {
+    const [area, grid] = [scroller.current, cells.current];
+    const cell = grid?.children[days.findIndex(isPlanned)];
+    if (!area || !grid || !(cell instanceof HTMLElement)) return;
+    const box = cell.getBoundingClientRect();
+    const from = grid.getBoundingClientRect().top;
+    const top = revealed(
+      { top: box.top - from, bottom: box.bottom - from },
+      {
+        top: area.scrollTop,
+        height: area.clientHeight - grid.offsetTop,
+        covered: CARD,
+      },
+    );
+    if (top !== null) area.scrollTo({ top, behavior: "smooth" });
+    // Only when it is marked.
+  }, [planId]);
+
+  const month = (
+    <div className={`flex h-full flex-col ${isSmall ? "" : "min-h-[34rem]"}`}>
+      <div
+        className={`grid grid-cols-7 ${isSmall ? "" : "sticky top-0 z-20 bg-(--cal-surface)"}`}
+      >
         {days.slice(0, 7).map((day) => (
           <span
             key={dateKey(day)}
@@ -52,7 +91,10 @@ export function MonthGrid({
           </span>
         ))}
       </div>
-      <div className="grid min-h-0 flex-1 grid-cols-7 grid-rows-6">
+      <div
+        ref={cells}
+        className="isolate grid min-h-0 flex-1 grid-cols-7 grid-rows-6"
+      >
         {days.map((day) => {
           const next = addDays(day, 1);
           const own = entries.filter(
@@ -63,17 +105,21 @@ export function MonthGrid({
           return (
             <div
               key={dateKey(day)}
-              onClick={() => {
-                if (!canCreate) return;
-                const start = addMinutes(day, 9 * 60);
-                onCreate(
-                  start,
-                  addMinutes(start, snapshot.defaultDurationMinutes),
-                  false,
-                );
-              }}
-              className={`min-w-0 overflow-hidden border-t border-l border-(--cal-line) px-1 pb-1 ${inMonth ? "" : "bg-(--cal-off) text-(--cal-dim)"}`}
+              onClick={() => onPick(day)}
+              className={`relative min-w-0 overflow-hidden border-t border-l border-(--cal-line) pb-1 ${isSmall ? "px-px" : "px-1"} ${inMonth ? "" : "bg-(--cal-off) text-(--cal-dim)"}`}
             >
+              {isPlanned(day) && (
+                <button
+                  type="button"
+                  data-mark={onOpenPlan && ""}
+                  aria-label={`Planned: ${formatDay(day)}. Open the form`}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onOpenPlan?.();
+                  }}
+                  className="absolute inset-0.5 z-10 rounded-md border-2 border-(--cal-accent) bg-(--cal-accent)/15"
+                />
+              )}
               <div className="flex justify-center py-1">
                 <button
                   type="button"
@@ -90,13 +136,13 @@ export function MonthGrid({
               </div>
               <div className="space-y-0.5">
                 {shown.map((entry) =>
-                  isBanner(entry) ? (
+                  isSmall || isBanner(entry) ? (
                     <EventChip
                       key={entry.key}
                       entry={entry}
                       me={me}
                       onOpen={onOpen}
-                      className="block w-full truncate rounded-md px-1.5 py-0.5 font-medium"
+                      className={`block w-full font-medium ${isSmall ? "rounded px-1 text-[10px]! leading-4! whitespace-nowrap" : "truncate rounded-md px-1.5 py-0.5"}`}
                     >
                       {entry.event.title}
                     </EventChip>
@@ -131,9 +177,11 @@ export function MonthGrid({
                       event.stopPropagation();
                       onSelectDay(day);
                     }}
-                    className="w-full rounded-md px-1.5 py-0.5 text-left text-xs font-medium text-(--cal-dim) hover:bg-(--cal-hover)"
+                    className={`w-full rounded-md text-left font-medium text-(--cal-dim) hover:bg-(--cal-hover) ${isSmall ? "px-1 text-[10px]" : "px-1.5 py-0.5 text-xs"}`}
                   >
-                    {own.length - shown.length} more
+                    {isSmall ? "+" : ""}
+                    {own.length - shown.length}
+                    {isSmall ? "" : " more"}
                   </button>
                 )}
               </div>
@@ -141,6 +189,23 @@ export function MonthGrid({
           );
         })}
       </div>
+    </div>
+  );
+  if (isSmall) return month;
+  return (
+    <div
+      ref={scroller}
+      data-grid=""
+      className="h-full overflow-y-auto overscroll-contain"
+    >
+      {month}
+      {/* Room for the card. It goes slowly, or the month would jump. */}
+      <div
+        className={
+          plan ? "" : "motion-safe:transition-[height] motion-safe:duration-200"
+        }
+        style={{ height: plan ? CARD : 0 }}
+      />
     </div>
   );
 }

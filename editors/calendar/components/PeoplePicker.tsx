@@ -1,8 +1,7 @@
 import { useId, useState, type KeyboardEvent } from "react";
 import type { CalendarMember } from "../lib/api.js";
+import type { Guest } from "../lib/event-form.js";
 import { IconButton, Avatar, Input } from "./ui.js";
-
-export type Guest = { id: string; name: string; email: string | null };
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 

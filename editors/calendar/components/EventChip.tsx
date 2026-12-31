@@ -19,6 +19,7 @@ export function EventChip({
   entry,
   me,
   onOpen,
+  label,
   children,
   className = "",
   style,
@@ -27,6 +28,8 @@ export function EventChip({
   entry: Entry;
   me: string;
   onOpen: OpenEntry;
+  /** For screen readers, where the chip shows less than it says. */
+  label?: string;
   children: ReactNode;
   className?: string;
   style?: CSSProperties;
@@ -35,6 +38,7 @@ export function EventChip({
   return (
     <button
       type="button"
+      aria-label={label}
       data-hue={entry.event.color ?? ""}
       data-answer={answerOf(entry, me)}
       style={style}

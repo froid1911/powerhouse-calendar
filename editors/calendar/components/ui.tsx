@@ -63,8 +63,9 @@ export function IconButton({
   );
 }
 
+// An iPhone zooms into fields with smaller letters than 16 pixels.
 const FIELD =
-  "h-10 w-full min-w-0 rounded-lg border border-(--cal-line) bg-(--cal-surface) px-3 text-sm text-(--cal-ink) placeholder:text-(--cal-dim)";
+  "h-10 w-full min-w-0 rounded-lg border border-(--cal-line) bg-(--cal-surface) px-3 text-sm pointer-coarse:text-base! text-(--cal-ink) placeholder:text-(--cal-dim)";
 
 export function Input({ className = "", ...props }: ComponentProps<"input">) {
   return <input className={`${FIELD} ${className}`} {...props} />;
@@ -181,6 +182,15 @@ export function Dialog({
     setAsking(false);
     if (lastFocus.current instanceof HTMLElement) lastFocus.current.focus();
   }
+  /** Escape and the cross ask as well, where something would be lost. */
+  function leave() {
+    if (asking) keepEditing();
+    else if (outside === "close") onClose();
+    else if (outside === "ask") {
+      lastFocus.current = document.activeElement;
+      setAsking(true);
+    }
+  }
   useEffect(() => {
     const dialog = ref.current;
     dialog?.showModal();
@@ -192,10 +202,15 @@ export function Dialog({
     <dialog
       ref={ref}
       aria-labelledby={titleId}
+      onKeyDown={(event) => {
+        // The browser closes a dialog on a second Escape without asking us.
+        if (event.key !== "Escape" || event.defaultPrevented) return;
+        event.preventDefault();
+        leave();
+      }}
       onCancel={(event) => {
         event.preventDefault();
-        if (asking) keepEditing();
-        else onClose();
+        leave();
       }}
       onPointerDown={(event) => {
         pressedOutside.current = isOutside(event);
@@ -216,7 +231,7 @@ export function Dialog({
         <h2 id={titleId} className="text-xl font-medium">
           {title}
         </h2>
-        <IconButton icon="close" label="Close" onClick={onClose} />
+        <IconButton icon="close" label="Close" onClick={leave} />
       </header>
       <div
         className="min-h-0 flex-1 overflow-y-auto px-6 pb-6"
@@ -251,12 +266,19 @@ export function Dialog({
 }
 
 /** Calls `onClose` on Escape and on a press outside the element. */
-export function useDismiss<T extends HTMLElement>(onClose: () => void) {
+export function useDismiss<T extends HTMLElement>(
+  onClose: () => void,
+  outside = true,
+) {
   const ref = useRef<T>(null);
   const close = useEffectEvent(onClose);
   useEffect(() => {
     const onPress = (event: PointerEvent) => {
-      if (event.target instanceof Node && !ref.current?.contains(event.target))
+      if (
+        outside &&
+        event.target instanceof Node &&
+        !ref.current?.contains(event.target)
+      )
         close();
     };
     const onKey = (event: KeyboardEvent) => {
@@ -268,7 +290,7 @@ export function useDismiss<T extends HTMLElement>(onClose: () => void) {
       document.removeEventListener("pointerdown", onPress, true);
       document.removeEventListener("keydown", onKey);
     };
-  }, []);
+  }, [outside]);
   return ref;
 }
 

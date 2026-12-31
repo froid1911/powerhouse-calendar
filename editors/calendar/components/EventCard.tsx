@@ -1,4 +1,10 @@
-import { useLayoutEffect, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useState,
+  type ReactNode,
+} from "react";
 import type { CalendarSnapshot, Response } from "../lib/api.js";
 import { ANSWER_LABELS, ANSWER_TEXT, countAnswers } from "../lib/answers.js";
 import {
@@ -34,10 +40,29 @@ function Line({ icon, children }: { icon: IconName; children: ReactNode }) {
   );
 }
 
+/** Whether a press is on the calendar's hours or days, beside their buttons. */
+const isOnEmptyGrid = ({ target }: Event) =>
+  target instanceof Element &&
+  Boolean(target.closest("[data-grid]")) &&
+  !target.closest("button");
+
+/** Takes the click that ends the current press. */
+function takeClick() {
+  const take = (click: Event) => click.stopPropagation();
+  window.addEventListener("click", take, { capture: true, once: true });
+  // A press that was dragged away has none, and the next one keeps its own.
+  window.addEventListener(
+    "pointerdown",
+    () => window.removeEventListener("click", take, true),
+    { capture: true, once: true },
+  );
+}
+
 /** The details of an event, next to where the reader clicked. */
 export function EventCard({
   entry,
   anchor,
+  whole = null,
   snapshot,
   me,
   canEdit,
@@ -56,6 +81,8 @@ export function EventCard({
 }: {
   entry: Entry;
   anchor: DOMRect;
+  /** On a phone it has the whole screen, and moves out as it closes. */
+  whole?: "open" | "leaving" | null;
   snapshot: CalendarSnapshot;
   me: string;
   canEdit: boolean;
@@ -74,7 +101,19 @@ export function EventCard({
   notify: (message: string, type?: "success" | "error" | "info") => void;
   onClose: () => void;
 }) {
-  const ref = useDismiss<HTMLDivElement>(onClose);
+  const ref = useDismiss<HTMLDivElement>(onClose, !whole);
+  // A press on the empty calendar only closes the card: it marks nothing yet.
+  const closeOnly = useEffectEvent((press: PointerEvent) => {
+    if (whole || !isOnEmptyGrid(press)) return;
+    press.stopPropagation();
+    takeClick();
+    onClose();
+  });
+  useEffect(() => {
+    const listener = (press: PointerEvent) => closeOnly(press);
+    window.addEventListener("pointerdown", listener, true);
+    return () => window.removeEventListener("pointerdown", listener, true);
+  }, []);
   const [place, setPlace] = useState<{ left: number; top: number } | null>(
     null,
   );
@@ -113,6 +152,7 @@ export function EventCard({
   useLayoutEffect(() => {
     const card = ref.current;
     if (!card) return;
+    if (whole) return card.focus();
     const width = card.offsetWidth;
     const right = anchor.right + GAP;
     const left = anchor.left - GAP - width;
@@ -127,7 +167,7 @@ export function EventCard({
     });
     if (!card.contains(document.activeElement)) card.focus();
     // The answers come after the card has opened, and make it longer.
-  }, [anchor, ref, answers.length]);
+  }, [anchor, ref, whole, answers.length]);
 
   return (
     <div
@@ -135,14 +175,33 @@ export function EventCard({
       role="dialog"
       aria-label={event.title}
       tabIndex={-1}
-      style={{
-        width: WIDTH,
-        visibility: place ? "visible" : "hidden",
-        ...place,
-      }}
-      className="cal-pop fixed z-50 flex max-h-[85dvh] max-w-[calc(100vw-1rem)] flex-col rounded-3xl bg-(--cal-raised) shadow-(--cal-shadow) focus:outline-none"
+      inert={whole === "leaving"}
+      style={
+        whole
+          ? undefined
+          : {
+              width: WIDTH,
+              visibility: place ? "visible" : "hidden",
+              ...place,
+            }
+      }
+      className={
+        whole
+          ? `cal-card absolute inset-0 z-40 flex flex-col bg-(--cal-surface) pb-[env(safe-area-inset-bottom)] focus:outline-none ${whole === "leaving" ? "cal-leaving" : ""}`
+          : "cal-pop fixed z-50 flex max-h-[85dvh] max-w-[calc(100vw-1rem)] flex-col rounded-3xl bg-(--cal-raised) shadow-(--cal-shadow) focus:outline-none"
+      }
     >
-      <div className="flex justify-end gap-0.5 px-3 pt-3">
+      <div
+        className={`flex justify-end gap-0.5 ${whole ? "px-2 py-1 *:size-11!" : "px-3 pt-3"}`}
+      >
+        {whole && (
+          <IconButton
+            icon="close"
+            label="Close"
+            className="mr-auto"
+            onClick={onClose}
+          />
+        )}
         {canEdit && (
           <IconButton icon="edit" label="Edit event" onClick={onEdit} />
         )}
@@ -178,9 +237,11 @@ export function EventCard({
             onClick={() => setConfirming(true)}
           />
         )}
-        <IconButton icon="close" label="Close" onClick={onClose} />
+        {!whole && <IconButton icon="close" label="Close" onClick={onClose} />}
       </div>
-      <div className="min-h-0 space-y-4 overflow-y-auto px-5 pt-1 pb-5">
+      <div
+        className={`min-h-0 space-y-4 overflow-y-auto px-5 pt-1 pb-5 ${whole ? "flex-1 space-y-5! overscroll-contain" : ""}`}
+      >
         <div className="flex gap-4" data-hue={event.color ?? ""}>
           <span className="mt-2 ml-0.5 size-4 shrink-0 rounded-md bg-(--hue)" />
           <div className="min-w-0">
@@ -188,7 +249,7 @@ export function EventCard({
               {event.title}
             </h2>
             <p className="mt-1 text-sm text-(--cal-dim)">
-              {entryWhen(entry)}
+              {entryWhen({ ...entry, allDay: event.allDay })}
               {event.recurrence && (
                 <span className="block">{REPEAT_LABELS[event.recurrence]}</span>
               )}

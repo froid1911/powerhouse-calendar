@@ -167,7 +167,191 @@
 .cal-float {
   animation: cal-float 4s ease-out forwards;
 }
+
+/* What comes from an edge of the screen, and goes there (lib/phone/leaving.ts
+   keeps it for that long). */
+@keyframes cal-from-below {
+  from {
+    transform: translateY(100%);
+  }
+}
+@keyframes cal-to-below {
+  to {
+    transform: translateY(100%);
+  }
+}
+@keyframes cal-from-left {
+  from {
+    transform: translateX(-100%);
+  }
+}
+@keyframes cal-to-left {
+  to {
+    transform: translateX(-100%);
+  }
+}
+@keyframes cal-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes cal-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+.cal-card {
+  animation: cal-from-below 200ms cubic-bezier(0.2, 0.75, 0.25, 1);
+}
+.cal-card.cal-leaving {
+  animation: cal-to-below 200ms ease-in forwards;
+}
+.cal-drawer {
+  animation: cal-from-left 200ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.cal-drawer.cal-leaving {
+  animation: cal-to-left 200ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+.cal-fade {
+  animation: cal-fade-in 200ms ease-out;
+}
+.cal-fade.cal-leaving {
+  animation: cal-fade-out 200ms ease-out forwards;
+}
+
+/* A phone's sheet for what is planned (PlanSheet.tsx has the same heights). */
+.cal-sheet {
+  --open: 0;
+  transform: translateY(100%);
+  transition: transform 240ms cubic-bezier(0.2, 0.75, 0.25, 1);
+}
+.cal-sheet[data-stage="strip"] {
+  transform: translateY(calc(100% - 56px - env(safe-area-inset-bottom)));
+}
+.cal-sheet[data-stage="card"] {
+  transform: translateY(calc(100% - 208px - env(safe-area-inset-bottom)));
+}
+.cal-sheet[data-stage="full"] {
+  --open: 1;
+  transform: none;
+}
+@starting-style {
+  .cal-sheet {
+    transform: translateY(100%);
+  }
+}
+.cal-sheet :is(.cal-strip, .cal-sheet-body, .cal-sheet-short, .cal-sheet-long) {
+  transition: opacity 140ms linear;
+}
+.cal-sheet-short {
+  opacity: calc(1 - var(--open) * 4);
+}
+.cal-sheet-long {
+  opacity: calc(var(--open) * 3 - 0.6);
+}
+.cal-strip,
+.cal-sheet[data-stage="strip"] .cal-sheet-body {
+  opacity: 0;
+}
+.cal-strip {
+  pointer-events: none;
+}
+.cal-sheet[data-stage="strip"] .cal-strip {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* On a phone the calendar has the whole screen, as Power Chat's chats do:
+   Connect's bar of apps comes and goes with the sidebar, and lies over the
+   page then, so nothing behind it moves. Nothing Connect offers says how its
+   bar shows, so this goes by data-connect-sidebar, data-phone and the <nav> in
+   it, as in 6.3.20. Should they change, Connect's own look is what shows.
+   `!important`, as Connect's utilities are in a later layer. */
+@media (max-width: 639px),
+  (pointer: coarse) and (max-width: 767px),
+  (pointer: coarse) and (max-height: 480px) {
+  /* Connect's page is 100vh high, which a phone's browser counts as if its
+     address bar were hidden. This is the height one can see. */
+  [data-cal-full] .h-screen {
+    height: 100dvh !important;
+  }
+  [data-cal-full]:not([data-cal-nav]) [data-connect-sidebar] {
+    display: none !important;
+  }
+  /* With the phone on its side the bar is on the left. */
+  [data-cal-full][data-cal-nav] [data-connect-sidebar] {
+    position: fixed !important;
+    inset: 0 auto 0 0 !important;
+    /* Over the sidebar's dark, and under the dialogs. */
+    z-index: 45 !important;
+    animation: cal-from-left 200ms cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  [data-cal-full][data-cal-nav-leaving] [data-connect-sidebar] {
+    animation: cal-to-left 200ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+    pointer-events: none;
+  }
+}
+/* Upright it is below. */
+@media (width < 40rem) {
+  [data-cal-full][data-cal-nav] [data-connect-sidebar] {
+    inset: auto 0 0 !important;
+    animation-name: cal-from-below;
+  }
+  [data-cal-full][data-cal-nav-leaving] [data-connect-sidebar] {
+    animation-name: cal-to-below;
+  }
+  /* With its row above, Connect keeps the edges of the screen free itself:
+     the upper one in the row, the lower one under the page. */
+  [data-cal-full] [data-connect-sidebar][data-phone="top"] ~ * {
+    padding-top: env(safe-area-inset-top);
+    margin-bottom: calc(-1 * env(safe-area-inset-bottom));
+  }
+  [data-cal-nav] [data-connect-sidebar][data-phone="top"] {
+    padding-top: 0 !important;
+    border-width: 1px 0 0 !important;
+  }
+  [data-cal-nav] [data-connect-sidebar][data-phone] {
+    /* The name of the open app, what the dock folds up to. */
+    > :has(> button[aria-expanded]):not(:last-child),
+    > button {
+      display: none !important;
+    }
+    /* The way home, which goes when the dock folds up. */
+    &[data-slim] > :first-child {
+      display: flex !important;
+    }
+    > :has(> nav) {
+      position: static !important;
+      display: block !important;
+      flex: 1 1 0% !important;
+      min-width: 0;
+      padding: 0 !important;
+      overflow: auto hidden !important;
+      border-radius: 0 !important;
+      box-shadow: none !important;
+    }
+    > * > nav {
+      display: flex !important;
+      flex-direction: row !important;
+      width: max-content;
+    }
+  }
+  [data-cal-nav] [data-connect-sidebar][data-phone="top"] > * > nav > * {
+    width: 4.25rem;
+    flex: none;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
+  [data-cal-full] [data-connect-sidebar] {
+    animation-duration: 1ms !important;
+  }
+  .cal-sheet {
+    transition: none;
+  }
+  :is(.cal-card, .cal-drawer, .cal-fade),
+  :is(.cal-card, .cal-drawer, .cal-fade).cal-leaving {
+    animation-duration: 1ms;
+  }
   .cal-pop {
     animation: none;
   }

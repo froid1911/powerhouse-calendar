@@ -4,7 +4,9 @@ A shared team calendar for Powerhouse drives: day, week, month and agenda views,
 
 ## What it does
 
-- **Plan**: drag in the week to create an event, drag an event to move it, pull its lower edge to change its length. Events can repeat, last all day, and have a colour and a reminder.
+- **Plan**: press a time to mark it. A small card comes from below: write the title and save, or press the marked time for the whole form. The next press on the calendar only clears it. Move the marked time, or pull its two dots; on a computer you can also drag over the hours at once. Drag an event to move it, pull its lower edge to change its length. Events can repeat, last all day, and have a colour and a reminder.
+- **On a phone** the calendar has the whole screen. Swipe from the left edge for the views, the people, the settings and Connect's bar of apps. Swipe between days, weeks and months, and spread two fingers for higher hours. Pull the card up for the whole form, or down to see more of the calendar. The phone's Back button closes one thing at a time.
+- **The week starts on Monday.** Change it to Sunday or Saturday in the settings. It counts only for you, in that browser.
 - **Invite**: add members by name, or anyone by email address. The dialog shows who is busy at that time. Members answer with yes, no or maybe.
 - **Meet**: each event has its own room with camera, microphone, screen sharing, chat, reactions and raised hands. Hosts can lock the room, remove somebody, or end the call for everyone. **Meet now** opens a room without an event.
 - **Use another call**: an event can hold a Google Meet, Zoom or Teams link instead of a room.

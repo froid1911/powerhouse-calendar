@@ -40,7 +40,9 @@ function firstWhen(event: CalendarEvent): string {
     new Date(start.getTime() - 86_400_000),
     new Date(Date.parse(event.endAt) + 86_400_000),
   );
-  const when = first ? entryWhen(first) : start.toLocaleString();
+  const when = first
+    ? entryWhen({ ...first, allDay: event.allDay })
+    : start.toLocaleString();
   const zone = event.allDay ? "" : ` (${LOCAL_TIMEZONE.replaceAll("_", " ")})`;
   return `${when}${zone}${event.recurrence ? `, ${REPEAT_LABELS[event.recurrence].toLowerCase()}` : ""}`;
 }
