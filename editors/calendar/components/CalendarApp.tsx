@@ -31,6 +31,7 @@ import {
 import { messageOf } from "../lib/page.js";
 import { useBack } from "../lib/phone/back.js";
 import { useLast, useLeaving } from "../lib/phone/leaving.js";
+import { useBehindBody } from "../lib/phone/page-mark.js";
 import { usePhone } from "../lib/phone/screen.js";
 import { useCalendar } from "../lib/use-calendar.js";
 import { knockText } from "../lib/guests.js";
@@ -84,6 +85,7 @@ const startOf = ({ allDay, startAt }: CalendarEvent) =>
 
 export function CalendarApp() {
   useDriveIcon();
+  useBehindBody();
   const calendar = useCalendar();
   const {
     snapshot,
