@@ -83,7 +83,7 @@ describe("CalendarApi caching and SSE multiplexing", () => {
 
     // Explicit fresh=true re-fetches; a failure clears the cache so the next call retries.
     fail = true;
-    await expect(api.features(true)).rejects.toThrow("can't be reached");
+    await expect(api.features(true)).rejects.toThrow("Network error");
     expect(calls).toBe(2);
     fail = false;
     expect(await api.features()).toEqual({ live: true, checksIdentity: true });
