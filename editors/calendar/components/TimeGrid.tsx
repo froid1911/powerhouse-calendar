@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import {
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent,
+} from "react";
 import type { CalendarSnapshot } from "../lib/api.js";
 import type { Range } from "../lib/event-form.js";
 import { revealed, SNAP } from "../lib/mark.js";
@@ -20,6 +27,7 @@ import {
 } from "../lib/schedule.js";
 import { useNow } from "../lib/use-now.js";
 import type { Plan } from "../lib/use-plan.js";
+import { useSteady } from "../lib/use-steady.js";
 import { EventChip, type OpenEntry } from "./EventChip.js";
 import { OffHours } from "./OffHours.js";
 import { PlanMark } from "./PlanMark.js";
@@ -251,6 +259,19 @@ export function TimeGrid({
   const template = {
     gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))`,
   };
+  // A letter in the form or a held mark draws the week, but not its days.
+  const openEntry = useSteady(onOpen);
+  const beginDrag = useSteady(begin);
+  /** What is dragged, for the days that it leaves and comes to. */
+  const dragOn = (day: Date) => {
+    if (!drag?.active) return null;
+    const next = addDays(day, 1);
+    const isOn = (from: Date, to: Date) => from < next && to > day;
+    return isOn(drag.from, drag.to) ||
+      (drag.entry && isOn(drag.entry.start, drag.entry.end))
+      ? drag
+      : null;
+  };
 
   return (
     <div
@@ -394,17 +415,13 @@ export function TimeGrid({
                 key={dateKey(day)}
                 day={day}
                 now={now}
-                hours={
-                  snapshot.availability.length > 0
-                    ? workingHours(snapshot, day)
-                    : null
-                }
+                snapshot={snapshot}
                 entries={entries}
                 me={me}
-                drag={drag}
+                drag={dragOn(day)}
                 canEdit={canEdit}
-                onOpen={onOpen}
-                onBegin={begin}
+                onOpen={openEntry}
+                onBegin={beginDrag}
               />
             ))}
             {marked && (
@@ -437,10 +454,10 @@ export function TimeGrid({
   );
 }
 
-function DayColumn({
+const DayColumn = memo(function DayColumn({
   day,
   now,
-  hours,
+  snapshot,
   entries,
   me,
   drag,
@@ -450,9 +467,10 @@ function DayColumn({
 }: {
   day: Date;
   now: Date;
-  hours: Array<{ start: number; end: number }> | null;
+  snapshot: CalendarSnapshot;
   entries: Entry[];
   me: string;
+  /** Only while it concerns this day. */
   drag: Drag | null;
   canEdit: (entry: Entry) => boolean;
   onOpen: OpenEntry;
@@ -470,7 +488,9 @@ function DayColumn({
         backgroundSize: `100% ${HOUR}px`,
       }}
     >
-      {hours && <OffHours hours={hours} size={size} />}
+      {snapshot.availability.length > 0 && (
+        <OffHours hours={workingHours(snapshot, day)} size={size} />
+      )}
       {parts.map((part) => {
         const { entry, column, columns } = part;
         const height = Math.max(22, px(part.end - part.start) - 2);
@@ -551,4 +571,4 @@ function DayColumn({
       )}
     </div>
   );
-}
+});

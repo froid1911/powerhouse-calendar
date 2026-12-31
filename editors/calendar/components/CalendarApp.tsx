@@ -1,5 +1,6 @@
 import { usePHNavigation } from "@powerhousedao/reactor-browser";
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -200,11 +201,14 @@ export function CalendarApp() {
   )
     setOpen(null);
 
-  const canEdit = (entry: Entry) =>
-    me
-      ? can(me.role, "editAnyEvent", false) ||
-        can(me.role, "editOwnEvent", sameId(entry.event.createdBy, me.id))
-      : false;
+  const canEdit = useCallback(
+    (entry: Entry) =>
+      me
+        ? can(me.role, "editAnyEvent", false) ||
+          can(me.role, "editOwnEvent", sameId(entry.event.createdBy, me.id))
+        : false,
+    [me],
+  );
 
   function chooseView(next: ScheduleView) {
     setView(next);

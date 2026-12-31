@@ -37,6 +37,7 @@ import {
 } from "../../lib/schedule.js";
 import { useNow } from "../../lib/use-now.js";
 import type { Plan } from "../../lib/use-plan.js";
+import { useSteady } from "../../lib/use-steady.js";
 import { useWeekStart } from "../../lib/week-start.js";
 import { EventChip, type OpenEntry } from "../EventChip.js";
 import { OffHours } from "../OffHours.js";
@@ -51,7 +52,11 @@ const LANE = 20;
 /** The dates above them. */
 const DATES = 56;
 
-const size = (minutes: number) => `calc(var(--hour) * ${minutes / 60})`;
+/**
+ * So many minutes as a part of the day. Not in heights of an hour: two fingers
+ * change that with every move, and the browser would go over every event.
+ */
+const size = (minutes: number) => `${(minutes / 1440) * 100}%`;
 
 function storedHour(): number {
   try {
@@ -80,12 +85,9 @@ export function PhoneHours({
   nowTurn,
   onDate,
   onSidebar,
-  onOpen,
-  onPick,
   onMark,
   onHold,
-  onOpenPlan,
-  onSelectDay,
+  ...on
 }: {
   snapshot: CalendarSnapshot;
   view: "day" | "week";
@@ -108,18 +110,24 @@ export function PhoneHours({
 }) {
   const now = useNow();
   const firstDay = useWeekStart();
+  // A letter in the form or a held mark draws the calendar, but not its pages.
+  const onOpen = useSteady(on.onOpen);
+  const onPick = useSteady(on.onPick);
+  const onOpenPlan = useSteady(on.onOpenPlan);
+  const onSelectDay = useSteady(on.onSelectDay);
   const [anchor] = useState(() => startOfDay(date));
   const at = pagesBetween(anchor, date, view);
   const step = view === "week" ? 7 : 1;
 
-  const root = useRef<HTMLDivElement>(null);
+  /** What scrolls: a whole day high. */
+  const grid = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const hour = useRef(storedHour());
   const setHour = (height: number) => {
     hour.current = height;
-    root.current?.style.setProperty("--hour", `${height}px`);
+    if (grid.current) grid.current.style.height = `${height * 24}px`;
   };
-  const { surface, track, pages } = usePager(
+  const { surface, track, pages, settled } = usePager(
     at,
     (by) => onDate(addDays(date, by * step)),
     onSidebar,
@@ -137,14 +145,9 @@ export function PhoneHours({
       },
     },
   );
-  const [take] = useState(() => (element: HTMLDivElement | null) => {
-    root.current = element;
-    surface(element);
-    if (element) setHour(hour.current);
-  });
-
   // It opens on the working day, or a little before now.
   useLayoutEffect(() => {
+    setHour(hour.current);
     const from = Math.max(0, Math.min(new Date().getHours() - 1, 8));
     scroller.current?.scrollTo({ top: from * hour.current - 12 });
   }, []);
@@ -201,14 +204,14 @@ export function PhoneHours({
       : null;
 
   return (
-    <div ref={take} className="flex h-full flex-col select-none">
+    <div ref={surface} className="flex h-full flex-col select-none">
       <div
         className="relative ml-11 shrink-0 overflow-clip border-b border-(--cal-line) transition-[height] duration-200"
         style={{ height: DATES + lanes * LANE + (lanes ? 6 : 0) }}
       >
         <div ref={track} className="absolute inset-0">
           {pages.map((page) => (
-            <Beside key={page} isShown={page === at}>
+            <Beside key={page} isShown={page === settled}>
               <HeadPage
                 page={page}
                 anchor={anchor}
@@ -231,10 +234,7 @@ export function PhoneHours({
         ref={scroller}
         className="min-h-0 flex-1 touch-pan-y overflow-x-clip overflow-y-auto overscroll-contain [scrollbar-width:none]"
       >
-        <div
-          className="flex"
-          style={{ height: "calc(var(--hour) * 24)", marginBottom: covered }}
-        >
+        <div ref={grid} className="flex" style={{ marginBottom: covered }}>
           <div className="relative w-11 shrink-0 text-[10px] text-(--cal-dim) tabular-nums">
             {Array.from({ length: 23 }, (_, index) => (
               <span
@@ -259,7 +259,7 @@ export function PhoneHours({
           <div className="relative min-w-0 flex-1 overflow-clip">
             <div ref={track} className="absolute inset-0">
               {pages.map((page) => (
-                <Beside key={page} isShown={page === at}>
+                <Beside key={page} isShown={page === settled}>
                   <HoursPage
                     page={page}
                     anchor={anchor}
@@ -477,7 +477,7 @@ const HoursPage = memo(function HoursPage({
   );
   return (
     <div
-      className="absolute inset-y-0 grid w-full bg-[linear-gradient(to_bottom,var(--cal-line)_1px,transparent_1px)] bg-size-[100%_var(--hour)]"
+      className="absolute inset-y-0 grid w-full bg-[linear-gradient(to_bottom,var(--cal-line)_1px,transparent_1px)] bg-size-[100%_calc(100%/24)]"
       style={{
         ...lies(page),
         gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))`,

@@ -4,11 +4,18 @@
  */
 import { useSetPHAppConfig } from "@powerhousedao/reactor-browser";
 import type { EditorProps } from "document-model";
+import { memo } from "react";
 import { CalendarApp } from "./components/CalendarApp.js";
 import { editorConfig } from "./config.js";
+
+/**
+ * Connect draws its editor anew with each change in its own copies of the
+ * drives, hundreds of times while they arrive.
+ */
+const App = memo(CalendarApp);
 
 /** Editor component for the app */
 export default function Editor({ children }: EditorProps) {
   useSetPHAppConfig(editorConfig);
-  return children ?? <CalendarApp />;
+  return children ?? <App />;
 }
