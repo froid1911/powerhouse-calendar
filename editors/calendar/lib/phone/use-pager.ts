@@ -16,6 +16,7 @@ import {
   EDGE,
   EDGE_SWIPE,
   landing,
+  leansSide,
   pinched,
   speedometer,
   wayOf,
@@ -141,8 +142,10 @@ export function usePager(
       const [touch] = Array.from(event.touches);
       const [x, dx] = [touch.clientX, touch.clientX - from.x];
       if (mode === "maybe") {
-        const way = wayOf(dx, touch.clientY - from.y);
+        const dy = touch.clientY - from.y;
+        const way = wayOf(dx, dy);
         if (way === "up") mode = null;
+        if (leansSide(dx, dy) && event.cancelable) event.preventDefault();
         if (way !== "side") return;
         const isEdge =
           now.current.onEdge &&

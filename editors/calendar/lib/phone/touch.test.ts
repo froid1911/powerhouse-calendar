@@ -1,6 +1,13 @@
 import { expect, it } from "vitest";
 import { landingStage } from "./sheet.js";
-import { hourMin, landing, pinched, speedometer, wayOf } from "./touch.js";
+import {
+  hourMin,
+  landing,
+  leansSide,
+  pinched,
+  speedometer,
+  wayOf,
+} from "./touch.js";
 
 it("knows a swipe from a scroll, and neither from a tremble", () => {
   expect(wayOf(4, -7)).toBeNull();
@@ -8,6 +15,11 @@ it("knows a swipe from a scroll, and neither from a tremble", () => {
   expect(wayOf(-30, 8)).toBe("side");
   expect(wayOf(12, 30)).toBe("up");
   expect(wayOf(20, 19)).toBe("up");
+  // Let pass, the browser's own scroll would eat the tap after the swipe.
+  expect(wayOf(9, -2)).toBe("side");
+  expect(leansSide(9, -8)).toBe(true);
+  expect(leansSide(8, -9)).toBe(false);
+  expect(leansSide(31, -40)).toBe(false);
 });
 
 it("turns the page after a flick or a long pull, and else goes back", () => {

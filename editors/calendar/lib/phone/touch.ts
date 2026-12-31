@@ -2,6 +2,14 @@
 
 /** Movement up to here is a finger's tremble, in pixels. */
 const SLOP = 10;
+/**
+ * Up to here a finger that goes sideways trembles. A phone's browser tells of
+ * one from its eighth pixel on, and what we let pass then is its scroll until
+ * the finger is lifted. That still glides when the swipe is done, and the next
+ * tap only halts it: the sidebar needed two taps to go. So a step at a slant is
+ * kept from it too, until it is sure; the browser can still scroll after that.
+ */
+const SIDE_SLOP = 6;
 /** Swipes to the right from here on the left open the sidebar, in pixels. */
 export const EDGE = 64;
 /** How far such a swipe goes until the sidebar opens. */
@@ -13,8 +21,19 @@ export type Move = "side" | "up" | null;
 
 /** Which way a finger goes, once it is more than a tremble. */
 export function wayOf(dx: number, dy: number): Move {
-  if (Math.max(Math.abs(dx), Math.abs(dy)) <= SLOP) return null;
-  return Math.abs(dx) > Math.abs(dy) * 1.2 ? "side" : "up";
+  const goesSide = Math.abs(dx) > Math.abs(dy) * 1.2;
+  const slop = goesSide ? SIDE_SLOP : SLOP;
+  if (Math.max(Math.abs(dx), Math.abs(dy)) <= slop) return null;
+  return goesSide ? "side" : "up";
+}
+
+/** Whether a finger may still turn out to go sideways, at a slant so far. */
+export function leansSide(dx: number, dy: number): boolean {
+  return (
+    Math.abs(dx) > SIDE_SLOP &&
+    Math.abs(dx) >= Math.abs(dy) &&
+    wayOf(dx, dy) === null
+  );
 }
 
 /**

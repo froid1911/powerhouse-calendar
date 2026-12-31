@@ -1,6 +1,6 @@
 /** Sideways swipes on what has no pages: the sidebar, and the agenda. */
 import { useLayoutEffect, useRef, useState } from "react";
-import { EDGE_SWIPE, wayOf } from "./touch.js";
+import { EDGE_SWIPE, leansSide, wayOf } from "./touch.js";
 
 export type Swipe = "left" | "right";
 
@@ -33,8 +33,11 @@ export function useSwipe(onSwipe: (swipe: Swipe) => void) {
         if (!from) return;
         const [touch] = Array.from(event.touches);
         const dx = touch.clientX - from.x;
-        const way = isSide ? "side" : wayOf(dx, touch.clientY - from.y);
+        const dy = touch.clientY - from.y;
+        const way = isSide ? "side" : wayOf(dx, dy);
         if (way === "up") return stop();
+        if (!way && leansSide(dx, dy) && event.cancelable)
+          event.preventDefault();
         if (way !== "side") return;
         isSide = true;
         // Else the browser takes a quick swipe for a scroll, and the tap that
