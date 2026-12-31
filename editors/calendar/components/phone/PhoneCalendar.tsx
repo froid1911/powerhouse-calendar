@@ -19,8 +19,8 @@ import type { Planning } from "../../lib/use-plan.js";
 import { Agenda } from "../Agenda.js";
 import type { OpenEntry } from "../EventChip.js";
 import { Icon } from "../icons.js";
-import { MiniMonth } from "../Sidebar.js";
 import { Button, IconButton } from "../ui.js";
+import { PhoneDatePicker } from "./PhoneDatePicker.js";
 import { PhoneHours } from "./PhoneHours.js";
 import { PhoneMonth } from "./PhoneMonth.js";
 import { PhoneSidebar } from "./PhoneSidebar.js";
@@ -225,16 +225,13 @@ export function PhoneCalendar({
                 className="absolute inset-0 z-20"
                 onClick={() => setPicking(false)}
               />
-              <div className="cal-pop absolute inset-x-0 top-0 z-20 mx-auto max-w-sm rounded-b-3xl bg-(--cal-raised) px-4 pt-1 pb-4 shadow-(--cal-shadow)">
-                <MiniMonth
-                  date={date}
-                  isLarge
-                  onDate={(day) => {
-                    setPicking(false);
-                    onDate(startOfDay(day));
-                  }}
-                />
-              </div>
+              <PhoneDatePicker
+                date={date}
+                onDate={(day) => {
+                  setPicking(false);
+                  onDate(startOfDay(day));
+                }}
+              />
             </>
           )}
         </main>

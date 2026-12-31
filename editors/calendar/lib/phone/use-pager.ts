@@ -35,11 +35,14 @@ export type Zoom = {
   done: () => void;
 };
 
-/** `at` counts the pages: 0 is the first one shown, -1 the one before it. */
+/**
+ * `at` counts the pages: 0 is the first one shown, -1 the one before it.
+ * Without `onEdge`, a swipe from the left edge turns the page as well.
+ */
 export function usePager(
   at: number,
   onPage: (by: -1 | 1) => void,
-  onEdge: () => void,
+  onEdge?: () => void,
   zoom?: Zoom,
 ) {
   const [surface, setSurface] = useState<HTMLElement | null>(null);
@@ -142,7 +145,9 @@ export function usePager(
         if (way === "up") mode = null;
         if (way !== "side") return;
         const isEdge =
-          dx > 0 && from.x - surface.getBoundingClientRect().left < EDGE;
+          now.current.onEdge &&
+          dx > 0 &&
+          from.x - surface.getBoundingClientRect().left < EDGE;
         mode = isEdge ? "edge" : "side";
         held = offset() - dx;
       }
@@ -150,7 +155,7 @@ export function usePager(
       if (mode === "edge") {
         if (dx < EDGE_SWIPE) return;
         mode = null;
-        now.current.onEdge();
+        now.current.onEdge?.();
         return;
       }
       moved = dx;
