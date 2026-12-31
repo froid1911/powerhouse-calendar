@@ -2,7 +2,7 @@ import { useRef, useState, type ReactNode } from "react";
 import type { CalendarSnapshot } from "../../lib/api.js";
 import { useBack } from "../../lib/phone/back.js";
 import { useRoomForKeyboard } from "../../lib/phone/keyboard.js";
-import { useLeaving } from "../../lib/phone/leaving.js";
+import { useLeaving, useStanding } from "../../lib/phone/leaving.js";
 import { useBarRoom, usePageMark } from "../../lib/phone/page-mark.js";
 import { useSwipe } from "../../lib/phone/use-swipe.js";
 import {
@@ -93,7 +93,8 @@ export function PhoneCalendar({
   usePageMark("data-cal-nav-leaving", nav === "leaving");
   useBarRoom(nav !== null);
   useRoomForKeyboard(true);
-  useBack(sidebar, () => setSidebar(false));
+  const { behind, standing } = useStanding(nav);
+  useBack(standing > 0, () => setSidebar(false), standing);
   useBack(picking, () => setPicking(false));
   useBack(plan !== null, planning.close, plan?.asked);
 
@@ -116,7 +117,7 @@ export function PhoneCalendar({
   return (
     <>
       <div
-        inert={sidebar}
+        inert={behind}
         className="flex min-h-0 flex-1 flex-col bg-(--cal-surface) pb-[env(safe-area-inset-bottom)]"
       >
         <header className="flex h-13 shrink-0 items-center gap-1 px-1.5">
@@ -248,23 +249,27 @@ export function PhoneCalendar({
           </Button>
         )}
       </div>
-      {nav && (
-        <PhoneSidebar
-          snapshot={snapshot}
-          view={view}
-          me={me}
-          isLeaving={nav === "leaving"}
-          canCreate={canCreate}
-          live={live}
-          startingCall={startingCall}
-          onView={leaving(onView)}
-          onMeetNow={leaving(onMeetNow)}
-          onJoin={leaving(onJoin)}
-          onInvite={leaving(onInvite)}
-          onSettings={leaving(onSettings)}
-          onClose={() => setSidebar(false)}
-        />
-      )}
+      {/* In a place of its own, so that the page isn't the last child or not by
+          turns: the browser would go over the styles of all of it. */}
+      <div className="contents">
+        {nav && (
+          <PhoneSidebar
+            snapshot={snapshot}
+            view={view}
+            me={me}
+            isLeaving={nav === "leaving"}
+            canCreate={canCreate}
+            live={live}
+            startingCall={startingCall}
+            onView={leaving(onView)}
+            onMeetNow={leaving(onMeetNow)}
+            onJoin={leaving(onJoin)}
+            onInvite={leaving(onInvite)}
+            onSettings={leaving(onSettings)}
+            onClose={() => setSidebar(false)}
+          />
+        )}
+      </div>
       <PlanSheet
         ref={sheet}
         planning={planning}
