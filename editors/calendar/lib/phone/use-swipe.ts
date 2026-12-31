@@ -14,6 +14,8 @@ export function useSwipe(onSwipe: (swipe: Swipe) => void) {
     if (!area) return;
     let from: { x: number; y: number } | null = null;
     let isSide = false;
+    /** It has swiped, and isn't lifted yet. */
+    let isDone = false;
     const left = new AbortController();
     const { signal } = left;
     const stop = () => void (from = null);
@@ -21,6 +23,7 @@ export function useSwipe(onSwipe: (swipe: Swipe) => void) {
       "touchstart",
       ({ touches }) => {
         isSide = false;
+        isDone = false;
         const [touch] = Array.from(touches);
         from =
           touches.length === 1 ? { x: touch.clientX, y: touch.clientY } : null;
@@ -30,6 +33,8 @@ export function useSwipe(onSwipe: (swipe: Swipe) => void) {
     area.addEventListener(
       "touchmove",
       (event) => {
+        // What is left of its way would be a scroll as well.
+        if (isDone && event.cancelable) event.preventDefault();
         if (!from) return;
         const [touch] = Array.from(event.touches);
         const dx = touch.clientX - from.x;
@@ -45,6 +50,7 @@ export function useSwipe(onSwipe: (swipe: Swipe) => void) {
         if (event.cancelable) event.preventDefault();
         if (Math.abs(dx) < EDGE_SWIPE) return;
         stop();
+        isDone = true;
         act.current(dx > 0 ? "right" : "left");
       },
       { signal, passive: false },

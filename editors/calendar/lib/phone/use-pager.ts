@@ -77,7 +77,7 @@ export function usePager(
 
   useEffect(() => {
     if (!surface) return;
-    let mode: "maybe" | "side" | "edge" | "zoom" | null = null;
+    let mode: "maybe" | "side" | "edge" | "opened" | "zoom" | null = null;
     let from = { x: 0, y: 0 };
     let moved = 0;
     /** Where the page was when it was taken hold of, on its way or not. */
@@ -155,9 +155,11 @@ export function usePager(
         held = offset() - dx;
       }
       if (event.cancelable) event.preventDefault();
+      if (mode === "opened") return;
       if (mode === "edge") {
         if (dx < EDGE_SWIPE) return;
-        mode = null;
+        // Until the finger is lifted, what is left of its way is no scroll.
+        mode = "opened";
         now.current.onEdge?.();
         return;
       }
