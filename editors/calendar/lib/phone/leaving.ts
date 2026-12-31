@@ -22,32 +22,53 @@ export function useLeaving(
   return isAway ? null : "leaving";
 }
 
+/** A slow phone takes this long until a slide begins. */
+const FIRST_MS = 50;
+
 /**
- * Which opening of it stands there: from when it has come until it has gone,
- * else 0. What would hold up the slide waits for that: `inert` on what lies
- * behind has the browser go over the styles of all of it, and the entry in the
- * history for "back" has Connect draw its page anew.
+ * What would hold up the slide, and so waits: it runs by itself once it has
+ * begun.
+ *
+ * `behind`: what lies behind gets inert, which has the browser go over the
+ * styles of all of it. From when the sidebar has come until it is on its way
+ * out, so that a finger counts there again at once.
+ *
+ * `standing`: "back" gets its entry in the history, which has Connect draw its
+ * page anew. From when the sidebar has come until it has gone, else 0; another
+ * number each time it is opened, also when it was still on its way out.
  */
-export function useStanding(
-  phase: "open" | "leaving" | null,
-  ms = SLIDE_MS,
-): number {
-  const [now, setNow] = useState({ phase, turn: 1, stands: false });
+export function useStanding(phase: "open" | "leaving" | null): {
+  behind: boolean;
+  standing: number;
+} {
+  const [now, setNow] = useState({
+    phase,
+    turn: 1,
+    stands: false,
+    behind: false,
+  });
   if (now.phase !== phase)
     setNow({
       phase,
       turn: phase === "open" ? now.turn + 1 : now.turn,
       stands: now.stands && phase !== null,
+      behind: now.behind && phase !== null,
     });
   useEffect(() => {
-    if (phase !== "open") return;
+    if (phase === null) return;
+    const isOpen = phase === "open";
     const timer = setTimeout(
-      () => setNow((last) => ({ ...last, stands: true })),
-      ms,
+      () =>
+        setNow((last) => ({
+          ...last,
+          stands: last.stands || isOpen,
+          behind: isOpen,
+        })),
+      isOpen ? SLIDE_MS : FIRST_MS,
     );
     return () => clearTimeout(timer);
-  }, [phase, ms]);
-  return now.stands ? now.turn : 0;
+  }, [phase]);
+  return { behind: now.behind, standing: now.stands ? now.turn : 0 };
 }
 
 /** What it was last, for as long as it still moves away. */

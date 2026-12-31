@@ -93,7 +93,7 @@ export function PhoneCalendar({
   usePageMark("data-cal-nav-leaving", nav === "leaving");
   useBarRoom(nav !== null);
   useRoomForKeyboard(true);
-  const standing = useStanding(nav);
+  const { behind, standing } = useStanding(nav);
   useBack(standing > 0, () => setSidebar(false), standing);
   useBack(picking, () => setPicking(false));
   useBack(plan !== null, planning.close, plan?.asked);
@@ -117,7 +117,7 @@ export function PhoneCalendar({
   return (
     <>
       <div
-        inert={standing > 0}
+        inert={behind}
         className="flex min-h-0 flex-1 flex-col bg-(--cal-surface) pb-[env(safe-area-inset-bottom)]"
       >
         <header className="flex h-13 shrink-0 items-center gap-1 px-1.5">
