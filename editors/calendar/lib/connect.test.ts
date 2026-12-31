@@ -43,11 +43,12 @@ describe("joining a call", () => {
     expect(waiting).toHaveBeenCalledTimes(2);
   });
 
-  it("gives up in the end, and says that the server doesn't answer", async () => {
+  it("gives up in the end, and says only what it means for the reader", async () => {
     const { run, passes } = setup([...TRIES.map(gone), "call"]);
     await expect(run()).rejects.toThrow(
-      /^The video server doesn't answer\..* \(ServerUnreachable\)$/,
+      /^We couldn't connect you to the call\. Try again in a minute\.$/,
     );
+    expect(String(warn.mock.lastCall?.[0])).toContain("ServerUnreachable");
     expect(passes).toHaveLength(TRIES.length);
   });
 
@@ -67,7 +68,7 @@ describe("joining a call", () => {
 
   it("doesn't ask again where it was refused", async () => {
     const { run, passes, waiting } = setup([failure("NotAllowed"), "call"]);
-    await expect(run()).rejects.toThrow("refused to let you in");
+    await expect(run()).rejects.toThrow("couldn't let you into the call");
     expect(passes).toHaveLength(1);
     expect(waiting).not.toHaveBeenCalled();
   });
@@ -111,7 +112,7 @@ describe("joining a call", () => {
 it("tells a closed way from a silent server and a missing connection", () => {
   const closed = failure("InternalError", "could not establish pc connection");
   expect(connectProblem(closed).text).toContain("VPN");
-  expect(connectProblem(gone()).text).toContain("doesn't answer");
+  expect(connectProblem(gone()).text).toContain("in a minute");
   expect(connectProblem(gone(), false).text).toContain("You're offline");
   const ended = Object.assign(failure("NotAllowed"), { status: 404 });
   expect(connectProblem(ended).text).toContain("may have ended");

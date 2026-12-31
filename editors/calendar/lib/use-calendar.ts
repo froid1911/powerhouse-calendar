@@ -16,7 +16,8 @@ import {
   type CalendarSnapshot,
 } from "./api.js";
 import { useIdentity, type Identity } from "./identity.js";
-import { isPageHidden, messageOf } from "./page.js";
+import { isPageHidden } from "./page.js";
+import { plainError } from "./plain-error.js";
 import { dateOf, type Entry } from "./schedule.js";
 
 /** Catches changes that reach the document without the API, such as another tool's. */
@@ -95,8 +96,12 @@ export type Calendar = {
   driveName: string;
   status: "loading" | "ready" | "empty" | "error";
   error: string | null;
-  /** Runs a change and shows its result. Reports a failure, in a toast unless `onError` takes it, and returns false. */
+  /**
+   * Runs a change and shows its result. Reports a failure, in a toast unless
+   * `onError` takes it, and returns false. `what` completes "We couldn't …".
+   */
   run: (
+    what: string,
     change: (api: CalendarApi) => Promise<CalendarSnapshot>,
     onError?: (message: string) => void,
   ) => Promise<boolean>;
@@ -155,7 +160,7 @@ export function useCalendar(): Calendar {
           if (isCurrent()) setFeatures(offers);
           return;
         }
-        setError(messageOf(cause));
+        setError(plainError(cause, "load the calendar"));
         // A calendar on screen stays there while the connection comes back.
         setStatus((before) => (before === "ready" ? before : "error"));
       }
@@ -191,15 +196,16 @@ export function useCalendar(): Calendar {
   );
 
   const run = useCallback<Calendar["run"]>(
-    async (change, onError) => {
+    async (what, change, onError) => {
       if (!api) return false;
       try {
         setSnapshot(await change(api));
         setStatus("ready");
         return true;
       } catch (cause) {
-        if (onError) onError(messageOf(cause));
-        else notify(messageOf(cause), "error");
+        const message = plainError(cause, what);
+        if (onError) onError(message);
+        else notify(message, "error");
         return false;
       }
     },
@@ -241,7 +247,9 @@ export function useCalendar(): Calendar {
     me,
     driveName: drive ? getDriveName(drive) : "Calendar",
     status: base ? status : "error",
-    error: base ? error : "This drive isn't on a Switchboard.",
+    error: base
+      ? error
+      : "The calendar isn't set up here yet. Ask whoever looks after your workspace.",
     run,
     reload: () => {
       if (!api) return;

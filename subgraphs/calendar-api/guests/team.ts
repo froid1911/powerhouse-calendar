@@ -199,7 +199,7 @@ export class Team {
   async makeLink(meeting: Meeting) {
     const member = this.assertMayInvite(meeting);
     if (!liveKitConfig().enabled) {
-      throw new GraphQLError("Video calls aren't set up on this Switchboard.", {
+      throw new GraphQLError("Video calls aren't set up here yet.", {
         extensions: { code: "LIVE_NOT_CONFIGURED" },
       });
     }

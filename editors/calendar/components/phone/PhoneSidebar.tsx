@@ -76,9 +76,7 @@ export function PhoneSidebar({
             icon="video"
             className="h-11 w-full rounded-2xl"
             disabled={!canCreate || !live || startingCall}
-            title={
-              live ? undefined : "Video calls aren't set up on this Switchboard"
-            }
+            title={live ? undefined : "Video calls aren't set up here yet"}
             onClick={onMeetNow}
           >
             {startingCall ? "Opening the room…" : "Meet now"}

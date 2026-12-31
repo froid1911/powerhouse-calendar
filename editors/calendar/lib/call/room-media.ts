@@ -512,6 +512,7 @@ export function roomMedia(
     chosen = null;
     const { name, message } = (why ?? {}) as Partial<Error>;
     routeError = typeof why === "string" ? why : `${name}: ${message}`;
+    console.warn("[calendar] switching the sound failed:", why);
     set({
       routeProblem: "The sound couldn't be switched. It plays as before.",
     });

@@ -424,7 +424,7 @@ async function planAdd(args: Args, ctx: AssistantContext): Promise<Plan> {
   const call = textIn(args, "call");
   if (call === "online room" && !live)
     throw new Refusal(
-      "Video calls aren't set up on this Switchboard, so nobody could join an online room.",
+      "Video calls aren't set up here yet, so nobody could join an online room.",
     );
   const conference = live && call !== "none" ? "ROOM" : "NONE";
   const given = reminderIn(args);
@@ -669,7 +669,7 @@ async function planChange(args: Args, ctx: AssistantContext): Promise<Plan> {
   if (conference && conference !== meeting.conference) {
     if (conference === "ROOM" && !live)
       throw new Refusal(
-        "Video calls aren't set up on this Switchboard, so nobody could join an online room.",
+        "Video calls aren't set up here yet, so nobody could join an online room.",
       );
     const calls = { ROOM: "Its own online room", LINK: "A link", NONE: "None" };
     input.conference = conference;

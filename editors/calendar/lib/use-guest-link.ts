@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import type { CalendarApi, GuestLink } from "./api.js";
 import { copyText } from "./copy.js";
-import { messageOf } from "./page.js";
+import { plainError } from "./plain-error.js";
 
 export type GuestLinkApi = Pick<
   CalendarApi,
@@ -51,10 +51,13 @@ export function useGuestLink(
       setLink(await made);
       notify("Guest link copied");
     } catch {
-      const why = await made.then((found) => {
-        setLink(found);
-        return "The link couldn't be copied";
-      }, messageOf);
+      const why = await made.then(
+        (found) => {
+          setLink(found);
+          return "The link couldn't be copied";
+        },
+        (cause: unknown) => plainError(cause, "make the guest link"),
+      );
       notify(why, "error");
     }
   }, [api, roomId, notify]);
@@ -68,7 +71,7 @@ export function useGuestLink(
       notify("The guest link is stopped");
       return true;
     } catch (cause) {
-      notify(messageOf(cause), "error");
+      notify(plainError(cause, "stop the guest link"), "error");
       return false;
     }
   }, [api, roomId, notify]);

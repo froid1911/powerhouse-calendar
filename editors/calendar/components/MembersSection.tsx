@@ -50,11 +50,15 @@ export function MembersSection({ calendar }: { calendar: Calendar }) {
   async function remove(member: CalendarMember) {
     setRemoving(null);
     let access: MemberAccess | null = null;
-    const removed = await run(async (api) => {
-      const next = await api.removeMember(member.id);
-      access = next.access ?? null;
-      return next;
-    }, setSaid);
+    const removed = await run(
+      `remove ${member.name}`,
+      async (api) => {
+        const next = await api.removeMember(member.id);
+        access = next.access ?? null;
+        return next;
+      },
+      setSaid,
+    );
     if (removed) setSaid(removedText(member.name, access));
   }
 
@@ -131,7 +135,7 @@ export function MembersSection({ calendar }: { calendar: Calendar }) {
                   <p ref={intoView} className="w-full pl-11 text-(--cal-dim)">
                     {features?.checksIdentity
                       ? `${member.name} can't open the calendar any more after this.`
-                      : `${member.name} leaves the list, but can join again: this Switchboard is open to everyone.`}
+                      : `${member.name} leaves the list, but can join again: this workspace is open to everyone.`}
                   </p>
                 </>
               ) : editable ? (
@@ -141,7 +145,7 @@ export function MembersSection({ calendar }: { calendar: Calendar }) {
                     className="!w-32"
                     value={member.role}
                     onChange={(change) =>
-                      void run((api) =>
+                      void run(`change the role of ${member.name}`, (api) =>
                         api.setMemberRole(
                           member.id,
                           change.target.value as CalendarRole,
@@ -219,17 +223,22 @@ function AddMember({
     setError(null);
     let access: MemberAccess | null = null;
     let shown = name.trim();
-    const added = await run(async (api) => {
-      const next = await api.addMember({
-        address: wallet,
-        name: shown,
-        role,
-      });
-      access = next.access ?? null;
-      shown =
-        next.members.find((member) => sameId(member.id, wallet))?.name ?? shown;
-      return next;
-    }, setError);
+    const added = await run(
+      `add ${shown}`,
+      async (api) => {
+        const next = await api.addMember({
+          address: wallet,
+          name: shown,
+          role,
+        });
+        access = next.access ?? null;
+        shown =
+          next.members.find((member) => sameId(member.id, wallet))?.name ??
+          shown;
+        return next;
+      },
+      setError,
+    );
     setAdding(false);
     if (added) onAdded(shown, access);
   }

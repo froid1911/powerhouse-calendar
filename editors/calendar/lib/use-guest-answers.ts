@@ -1,7 +1,7 @@
 /** What people with the guest link said to an event, as it is right now. */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CalendarApi, GuestAnswer } from "./api.js";
-import { messageOf } from "./page.js";
+import { plainError } from "./plain-error.js";
 
 export type GuestAnswersApi = Pick<
   CalendarApi,
@@ -67,7 +67,7 @@ export function useGuestAnswers(
         await following.current?.remove(id);
         notify("Removed the answer of " + name);
       } catch (cause) {
-        notify(messageOf(cause), "error");
+        notify(plainError(cause, `remove the answer of ${name}`), "error");
       }
     },
     [notify],

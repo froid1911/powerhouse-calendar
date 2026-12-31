@@ -32,7 +32,8 @@ import type {
   RoomInCall,
   TeamActions,
 } from "../../lib/meeting-host.js";
-import { isPageHidden, messageOf } from "../../lib/page.js";
+import { isPageHidden } from "../../lib/page.js";
+import { plainError } from "../../lib/plain-error.js";
 import {
   coveredBy,
   FIRST_PAIR_VIEW,
@@ -146,7 +147,7 @@ function useRoom(
         setRoom(next);
         setError(null);
       } catch (cause) {
-        if (current) setError(messageOf(cause));
+        if (current) setError(plainError(cause, "load the meeting"));
       }
     };
     loadRef.current = load;
@@ -233,27 +234,29 @@ export function Meeting({
     if (room) nameCallIds(room.callIds);
   }, [room]);
 
-  /** Says why it didn't work, or gives null. */
+  /** Says why it didn't work, or gives null. `what` completes "We couldn't …". */
   const attempt = useCallback(
     async (
+      what: string,
       action: (api: MeetingApi) => Promise<CalendarRoom>,
     ): Promise<string | null> => {
-      if (!api) return "The calendar server can't be reached.";
+      if (!api) return `We couldn't ${what}. Please try again in a moment.`;
       try {
         setRoom(await action(api));
         return null;
       } catch (cause) {
         // What is on the screen may be the reason.
         void reload();
-        return messageOf(cause);
+        return plainError(cause, what);
       }
     },
     [api, setRoom, reload],
   );
   const change = async (
+    what: string,
     action: (api: MeetingApi) => Promise<CalendarRoom>,
   ): Promise<boolean> => {
-    const why = await attempt(action);
+    const why = await attempt(what, action);
     if (why) notify(why, "error");
     return !why;
   };
@@ -297,7 +300,8 @@ export function Meeting({
       });
       setLeft(false);
     } catch (cause) {
-      if (!(cause instanceof CallCancelled)) setJoinError(messageOf(cause));
+      if (!(cause instanceof CallCancelled))
+        setJoinError(plainError(cause, "connect you to the call"));
       await api.leaveRoom(roomId).catch(() => undefined);
     }
     trying.current = null;
@@ -307,11 +311,14 @@ export function Meeting({
   async function leave() {
     setLeft(true);
     await leaveCall();
-    await change((from) => from.leaveRoom(roomId));
+    await change("take your name off this meeting", (from) =>
+      from.leaveRoom(roomId),
+    );
   }
 
   async function endForAll() {
-    if (!(await change((from) => from.endRoom(roomId)))) return;
+    if (!(await change("end the meeting", (from) => from.endRoom(roomId))))
+      return;
     setLeft(true);
     await leaveCall();
   }
@@ -348,8 +355,13 @@ export function Meeting({
         }
         does={{
           sendChat: (text) =>
-            attempt((from) => from.sendRoomChat(roomId, text)),
-          setHand: (raised) => attempt((from) => from.setHand(roomId, raised)),
+            attempt("send your message", (from) =>
+              from.sendRoomChat(roomId, text),
+            ),
+          setHand: (raised) =>
+            attempt(raised ? "raise your hand" : "lower your hand", (from) =>
+              from.setHand(roomId, raised),
+            ),
           longest: LONGEST_MESSAGE,
         }}
         team={{
@@ -361,15 +373,27 @@ export function Meeting({
             ),
           guestLink,
           answer: (guestId, letIn) =>
-            change((from) => from.answerGuest(roomId, guestId, letIn)),
+            change(letIn ? "let them in" : "refuse them", (from) =>
+              from.answerGuest(roomId, guestId, letIn),
+            ),
           remove: (id) =>
-            void change((from) => from.removeFromRoom(roomId, id)),
+            void change("remove them from the call", (from) =>
+              from.removeFromRoom(roomId, id),
+            ),
           lowerHand: (id) =>
-            void change((from) => from.setHand(roomId, false, id)),
+            void change("lower their hand", (from) =>
+              from.setHand(roomId, false, id),
+            ),
           lock: (locked) =>
-            void change((from) => from.updateRoom(roomId, { locked })),
+            void change(
+              locked ? "lock the meeting" : "unlock the meeting",
+              (from) => from.updateRoom(roomId, { locked }),
+            ),
           allowGuests: (allowGuests) =>
-            void change((from) => from.updateRoom(roomId, { allowGuests })),
+            void change(
+              allowGuests ? "let guests in" : "switch guests off",
+              (from) => from.updateRoom(roomId, { allowGuests }),
+            ),
         }}
         onLeave={() => void leave()}
         onEnd={() => void endForAll()}

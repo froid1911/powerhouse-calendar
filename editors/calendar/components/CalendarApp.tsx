@@ -29,7 +29,7 @@ import {
   type Entry,
   type ScheduleView,
 } from "../lib/schedule.js";
-import { messageOf } from "../lib/page.js";
+import { plainError } from "../lib/plain-error.js";
 import { useBack } from "../lib/phone/back.js";
 import { useLast, useLeaving } from "../lib/phone/leaving.js";
 import { useBehindBody } from "../lib/phone/page-mark.js";
@@ -325,7 +325,7 @@ export function CalendarApp() {
   ): Promise<boolean> {
     const id = existing?.id ?? nextEventId();
     let saved: CalendarEvent | undefined;
-    const ok = await run(async (from) => {
+    const ok = await run("save the event", async (from) => {
       const next = await (existing
         ? from.updateEvent(id, input)
         : from.createEvent(id, input));
@@ -348,7 +348,7 @@ export function CalendarApp() {
     const shift = start.getTime() - entry.start.getTime();
     const startAt = new Date(Date.parse(event.startAt) + shift);
     const endAt = new Date(startAt.getTime() + end.getTime() - start.getTime());
-    void run((from) =>
+    void run("move the event", (from) =>
       from.updateEvent(event.id, {
         startAt: startAt.toISOString(),
         endAt: endAt.toISOString(),
@@ -377,7 +377,7 @@ export function CalendarApp() {
     try {
       setMeeting((await api.startInstantRoom()).id);
     } catch (cause) {
-      notify(messageOf(cause), "error");
+      notify(plainError(cause, "start the call"), "error");
     }
     setStartingCall(false);
   }
@@ -416,12 +416,9 @@ export function CalendarApp() {
         )}
         {status === "error" && (
           <div className="max-w-md text-center">
-            <h1 className="text-xl font-medium">
-              The calendar can't be opened
-            </h1>
+            <h1 className="text-xl font-medium">{calendar.driveName}</h1>
             <p role="alert" className="mt-2 text-(--cal-dim)">
-              {calendar.error} The calendar needs a Switchboard that has this
-              package installed.
+              {calendar.error}
             </p>
             <Button
               variant="primary"
@@ -638,7 +635,9 @@ export function CalendarApp() {
           onJoin={() => join(openEvent)}
           onEdit={() => edit({ ...shownEntry.entry, event: openEvent })}
           onRemove={async () => {
-            const removed = await run((from) => from.removeEvent(openEvent.id));
+            const removed = await run("delete the event", (from) =>
+              from.removeEvent(openEvent.id),
+            );
             if (removed) {
               setOpen(null);
               notify("Event deleted");
@@ -646,7 +645,9 @@ export function CalendarApp() {
             return removed;
           }}
           onAnswer={(response) =>
-            void run((from) => from.rsvp(openEvent.id, response))
+            void run("save your answer", (from) =>
+              from.rsvp(openEvent.id, response),
+            )
           }
           onCopy={(text) => void copy(text)}
           notify={notify}
@@ -721,7 +722,11 @@ function InviteDialog({
     guestApi.makeGuestLink(guestRoom).then(
       ({ url }) => isCurrent && setMade({ link: url }),
       (cause: unknown) =>
-        isCurrent && setMade({ link: null, problem: messageOf(cause) }),
+        isCurrent &&
+        setMade({
+          link: null,
+          problem: plainError(cause, "make the guest link"),
+        }),
     );
     return () => {
       isCurrent = false;

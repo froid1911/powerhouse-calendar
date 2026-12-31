@@ -90,7 +90,9 @@ export type Changed =
 /** No answer, or none that says anything: the same question can be put again. */
 export class NoAnswer extends Error {
   constructor() {
-    super("The meeting's server doesn't answer. Check your connection.");
+    super(
+      "We couldn't reach the meeting. Check your connection and try again.",
+    );
   }
 }
 

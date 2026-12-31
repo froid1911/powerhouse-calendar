@@ -52,14 +52,14 @@ export function connectProblem(
   };
   if (reasonName === "NotAllowed" && status === 404)
     return {
-      text: "The video server doesn't know this meeting. It may have ended.",
+      text: "We couldn't find this call. It may have ended.",
       meanwhile: null,
     };
   if (reasonName === "NotAllowed")
     return {
       text: isGuest
-        ? "The video server refused to let you in. Tell the person who invited you."
-        : "The video server refused to let you in. Whoever runs this Switchboard needs to check LIVEKIT_API_KEY and LIVEKIT_API_SECRET.",
+        ? "We couldn't let you into the call. Tell the person who invited you."
+        : "We couldn't let you into the call. Ask whoever looks after your workspace to check how calls are set up.",
       meanwhile: null,
     };
   if (!online)
@@ -69,37 +69,33 @@ export function connectProblem(
     };
   if (/pc connection|peer ?connection/i.test(message))
     return {
-      text: "The video server answers, but sound and video can't get through. Try again. If it stays like this, a VPN, a firewall or a browser extension may be blocking calls.",
+      text: "We couldn't connect you to the call: sound and video can't get through. Try again. If it stays like this, a VPN, a firewall or a browser extension may be blocking calls.",
       meanwhile: "Sound and video don't get through yet. Trying again…",
       answers: true,
     };
   return {
-    text: "The video server doesn't answer. It may be restarting. Try again in a minute.",
-    meanwhile: "The video server doesn't answer yet. Trying again…",
+    text: "We couldn't connect you to the call. Try again in a minute.",
+    meanwhile: "We can't connect you to the call yet. Trying again…",
   };
 }
 
 /** The reason for the browser's console. An address in it can hold a pass. */
 const reasonOf = (error: unknown): string => {
-  const { reasonName, message } = (error ?? {}) as {
+  const { reasonName, status, message } = (error ?? {}) as {
     reasonName?: string;
+    status?: number;
     message?: string;
   };
-  return [reasonName, message]
+  const isRefused = reasonName === "NotAllowed" && status !== 404;
+  return [
+    reasonName,
+    status,
+    message,
+    isRefused && "check LIVEKIT_API_KEY and LIVEKIT_API_SECRET",
+  ]
     .filter(Boolean)
     .join(": ")
     .replace(/(access_token|join_request)=[^&\s]+/g, "$1=…");
-};
-
-/** A short code to pass on: a phone has no console to look into. */
-const codeOf = (error: unknown): string => {
-  const { reasonName, status } = (error ?? {}) as {
-    reasonName?: string;
-    status?: number;
-  };
-  return reasonName
-    ? ` (${[reasonName, status].filter(Boolean).join(" ")})`
-    : "";
 };
 
 /** Waits, but not for somebody who left meanwhile. */
@@ -155,7 +151,7 @@ export async function keepTrying<Pass, Call>(
         isGuest,
       );
       if (meanwhile === null || tries === TRIES.length - 1)
-        throw new Error(text + codeOf(error));
+        throw new Error(text);
       waiting(meanwhile);
       if (!answers) await wait(TRIES[tries].pause, left);
     }

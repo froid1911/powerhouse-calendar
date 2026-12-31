@@ -14,7 +14,7 @@ import {
   mailtoLink,
   outsideGuests,
 } from "../lib/invite.js";
-import { messageOf } from "../lib/page.js";
+import { plainError } from "../lib/plain-error.js";
 import {
   useGuestAnswers,
   type GuestAnswersApi,
@@ -140,7 +140,10 @@ export function EventCard({
     try {
       return (await guestApi.makeGuestLink(guestRoom)).url;
     } catch (cause) {
-      notify(`There is no link to the call in it. ${messageOf(cause)}`, "info");
+      notify(
+        `There is no link to the call in it. ${plainError(cause, "make the guest link")}`,
+        "info",
+      );
       return null;
     }
   }

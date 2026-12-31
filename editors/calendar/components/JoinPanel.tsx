@@ -17,7 +17,7 @@ export function JoinPanel({ calendar }: { calendar: Calendar }) {
     return (
       <div>
         <p className="text-sm text-(--cal-dim)">
-          Sign in first. This Switchboard only works with people it knows.
+          Sign in first. This workspace only works with people it knows.
         </p>
         <Button variant="primary" className="mt-6" onClick={() => openRenown()}>
           Sign in with Renown
@@ -32,15 +32,17 @@ export function JoinPanel({ calendar }: { calendar: Calendar }) {
     const yourName = name.trim();
     rememberProfile(yourName, email.trim());
     const contact = email.trim() ? { email: email.trim() } : {};
-    await run((api) =>
-      snapshot
-        ? api.join({ yourName, ...contact })
-        : api.setUp({
-            name: calendarName.trim(),
-            timezone: LOCAL_TIMEZONE,
-            yourName,
-            ...contact,
-          }),
+    await run(
+      snapshot ? "add you to the calendar" : "create the calendar",
+      (api) =>
+        snapshot
+          ? api.join({ yourName, ...contact })
+          : api.setUp({
+              name: calendarName.trim(),
+              timezone: LOCAL_TIMEZONE,
+              yourName,
+              ...contact,
+            }),
     );
     setSaving(false);
   }

@@ -135,8 +135,8 @@ export function Lobby({
           </Button>
         ) : (
           <Notice>
-            Video calls aren't set up on this Switchboard. Whoever runs it needs
-            to connect a LiveKit server.
+            Video calls aren't set up here yet. Ask whoever looks after your
+            workspace.
           </Notice>
         )}
       </form>

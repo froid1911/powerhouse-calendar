@@ -9,7 +9,7 @@ import {
 import { Button, Notice, Spinner } from "../calendar/components/ui.js";
 import { CallCancelled } from "../calendar/lib/connect.js";
 import { connectCall, leaveCall, type Pass } from "../calendar/lib/livekit.js";
-import { messageOf } from "../calendar/lib/page.js";
+import { plainError } from "../calendar/lib/plain-error.js";
 import type { After } from "./lib/clock.js";
 import { NoAnswer, type Card, type GuestRoom } from "./lib/guest-api.js";
 import type { Devices, Keep } from "./lib/keep.js";
@@ -85,7 +85,8 @@ export function GuestCall({
     }).catch((error: unknown) => {
       const isOver =
         error instanceof CallCancelled || error instanceof VisitOver;
-      if (!isGone && !isOver) setProblem(messageOf(error));
+      if (!isGone && !isOver)
+        setProblem(plainError(error, "connect you to the call"));
     });
     return () => {
       isGone = true;

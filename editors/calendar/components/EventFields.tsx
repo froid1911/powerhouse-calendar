@@ -227,7 +227,7 @@ export function EventFields({
             <p className="mt-2 text-sm text-(--cal-dim)">
               {live
                 ? "The event gets its own room for video, screen sharing and chat."
-                : "Video calls aren't set up on this Switchboard yet, so nobody could join."}
+                : "Video calls aren't set up here yet, so nobody could join."}
             </p>
           )}
           {form.conference === "LINK" && (

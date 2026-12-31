@@ -1909,12 +1909,9 @@ export class CalendarApiSubgraph extends Subgraph {
         resolve: async ({ args, request, subgraph }) => {
           const { url, apiKey, apiSecret } = liveKitConfig();
           if (!url || !apiKey || !apiSecret) {
-            throw new GraphQLError(
-              "Video calls aren't set up on this Switchboard.",
-              {
-                extensions: { code: "LIVE_NOT_CONFIGURED" },
-              },
-            );
+            throw new GraphQLError("Video calls aren't set up here yet.", {
+              extensions: { code: "LIVE_NOT_CONFIGURED" },
+            });
           }
           const loaded = await subgraph.loadRoom(request, args, false);
           const { roomId } = loaded;

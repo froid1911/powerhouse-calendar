@@ -72,7 +72,7 @@ export function SettingsDialog({
       me &&
       (myName.trim() !== me.name || email.trim() !== (me.email ?? ""))
     ) {
-      saved = await run((api) =>
+      saved = await run("save your name and email", (api) =>
         api.updateProfile({ name: myName.trim(), email: email.trim() || null }),
       );
       if (saved) rememberProfile(myName.trim(), email.trim());
@@ -82,7 +82,7 @@ export function SettingsDialog({
       timezone !== snapshot.timezone ||
       duration !== snapshot.defaultDurationMinutes;
     if (saved && manages && changed) {
-      saved = await run((api) =>
+      saved = await run("save the settings", (api) =>
         api.setSettings({
           name: name.trim(),
           description: snapshot.description,
@@ -100,7 +100,7 @@ export function SettingsDialog({
       .sort()
       .join();
     if (saved && manages && before !== after) {
-      saved = await run((api) =>
+      saved = await run("save the working hours", (api) =>
         api.setWorkingHours({
           weekdays: days,
           startMinutes: toMinutes(from),

@@ -228,6 +228,19 @@ async function headers(
   };
 }
 
+/**
+ * "Forbidden: insufficient permissions to change this event" reads better as
+ * "You don't have permission to change this event." The server keeps its own
+ * words, because the bots of Power Chat look for them.
+ */
+export function refusalOf(message: string): string {
+  const why = /^Forbidden: insufficient permissions (.+?)\.?$/i.exec(message);
+  if (!why || /document/.test(why[1])) return message;
+  return why[1] === "until you sign in"
+    ? "Please sign in again."
+    : `You don't have permission ${why[1]}.`;
+}
+
 /** The Switchboard's GraphQL URL, such as https://switchboard.example.com/graphql. */
 export function useGraphqlBase(): string | null {
   const switchboardUrl = useSwitchboardUrl();
@@ -299,9 +312,9 @@ export class CalendarApi {
         body: JSON.stringify({ query, variables }),
         keepalive,
       });
-    } catch {
+    } catch (cause) {
       throw new CalendarApiError(
-        "The calendar server can't be reached.",
+        `Network error: ${String(cause)}`,
         "UNREACHABLE",
       );
     }
@@ -311,12 +324,20 @@ export class CalendarApi {
     } | null;
     const error = json?.errors?.[0];
     if (error)
-      throw new CalendarApiError(error.message, error.extensions?.code);
+      throw new CalendarApiError(
+        refusalOf(error.message),
+        error.extensions?.code,
+      );
     const value = json?.data ? Object.values(json.data)[0] : undefined;
+    if (response.status === 404) {
+      throw new CalendarApiError(
+        "The calendar isn't available here yet. If it stays like this, ask whoever looks after your workspace.",
+        "UNREACHABLE",
+      );
+    }
     if (!response.ok || value === undefined) {
       throw new CalendarApiError(
         `The calendar server answered ${response.status}.`,
-        response.status === 404 ? "UNREACHABLE" : undefined,
       );
     }
     return value;
