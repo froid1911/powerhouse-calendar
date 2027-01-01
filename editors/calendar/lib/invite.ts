@@ -6,6 +6,7 @@ import {
   entryWhen,
   LOCAL_TIMEZONE,
   REPEAT_LABELS,
+  type Entry,
 } from "./schedule.js";
 
 /** Where the event's call is, or null when it has none. */
@@ -28,6 +29,12 @@ export function isPast(event: CalendarEvent, now = Date.now()): boolean {
   const more = event.recurrence || event.allDay ? 24 * HOUR : 2 * HOUR;
   return last !== null && now > Date.parse(last) + more;
 }
+
+/** It has begun, or is over within 24 hours from now. */
+export const isWithinADay = (
+  { start, end }: Pick<Entry, "start" | "end">,
+  now = Date.now(),
+): boolean => start.getTime() <= now || end.getTime() <= now + 24 * HOUR;
 
 /** People who were invited by email and aren't members, so they see nothing here. */
 export const outsideGuests = (event: CalendarEvent) =>

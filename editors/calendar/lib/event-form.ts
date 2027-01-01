@@ -28,7 +28,7 @@ export type Draft = {
 };
 
 export type EventForm = {
-  /** A private event has no guests and no room. What was chosen stays here. */
+  /** A private event has no guests. What was chosen stays here. */
   calendar: CalendarKind;
   title: string;
   allDay: boolean;
@@ -41,6 +41,8 @@ export type EventForm = {
   until: string;
   conference: Conference;
   conferenceUrl: string;
+  /** The room that was made for a private event. */
+  roomId: string | null;
   location: string;
   description: string;
   color: string;
@@ -75,6 +77,8 @@ export function formOf(draft: Draft, live: boolean): EventForm {
       : "",
     conference: event?.conference ?? (live ? "ROOM" : "NONE"),
     conferenceUrl: event?.conferenceUrl ?? "",
+    // The room of a shared event stays with that one: everybody knows it.
+    roomId: event?.isPrivate ? event.roomId : null,
     location: event?.location ?? "",
     description: event?.description ?? "",
     color: event?.color ?? "",
@@ -83,9 +87,15 @@ export function formOf(draft: Draft, live: boolean): EventForm {
   };
 }
 
-/** Nobody else could come to the meeting room of a private event. */
-export const callOf = ({ calendar, conference }: EventForm): Conference =>
-  calendar === "private" && conference === "ROOM" ? "NONE" : conference;
+/** A private event has a meeting room only once somebody asked for one. */
+export const callOf = ({
+  calendar,
+  conference,
+  roomId,
+}: EventForm): Conference =>
+  calendar === "private" && conference === "ROOM" && !roomId
+    ? "NONE"
+    : conference;
 
 /** The time it says, or null while a date is missing or the end comes first. */
 export function rangeOf(form: EventForm): Range | null {
@@ -162,7 +172,8 @@ export function inputOf(
 ): EventInput {
   const { allDay, recurrence, until } = form;
   const conference = callOf(form);
-  const guests = form.calendar === "private" ? [] : form.guests;
+  const isPrivate = form.calendar === "private";
+  const guests = isPrivate ? [] : form.guests;
   const isOutside = (guest: Guest) => guest.id.startsWith("mailto:");
   return {
     title: form.title.trim() || "Untitled",
@@ -183,5 +194,6 @@ export function inputOf(
       .filter((guest) => !isOutside(guest))
       .map((guest) => guest.id),
     guestEmails: guests.filter(isOutside).map((guest) => guest.email ?? ""),
+    ...(isPrivate && { roomId: conference === "ROOM" ? form.roomId : null }),
   };
 }

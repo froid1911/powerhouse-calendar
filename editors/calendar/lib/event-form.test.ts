@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import type { CalendarEvent } from "./api.js";
 import {
+  callOf,
   formOf,
   inputOf,
   isTouched,
@@ -65,7 +66,7 @@ it("asks before typed words go, not before a time does", () => {
   expect(isTouched({ ...moved, title: "Lunch" }, form, true)).toBe(true);
 });
 
-it("takes guests and the room away from a private event, and gives them back", () => {
+it("takes guests away from a private event, and gives them back", () => {
   const range = { start, end };
   const ben = { id: "0xben", name: "Ben", email: null };
   const shared = { ...form, guests: [me, ben] };
@@ -81,6 +82,40 @@ it("takes guests and the room away from a private event, and gives them back", (
   // The calendar of a new event is chosen again with one press.
   expect(isTouched({ ...form, calendar: "private" }, form, true)).toBe(false);
   expect(isTouched({ ...form, calendar: "private" }, form, false)).toBe(true);
+});
+
+it("gives a private event a room only when one was made for it", () => {
+  const range = { start, end };
+  const mine: EventForm = { ...form, calendar: "private" };
+  // A new event of a calendar with calls has one chosen from the start.
+  expect(mine.conference).toBe("ROOM");
+  expect(callOf(mine)).toBe("NONE");
+  const made: EventForm = { ...mine, roomId: "room-1" };
+  expect(callOf(made)).toBe("ROOM");
+  expect(inputOf(made, range)).toMatchObject({
+    ...{ conference: "ROOM", roomId: "room-1" },
+  });
+  expect(inputOf({ ...made, conference: "NONE" }, range)).toMatchObject({
+    ...{ conference: "NONE", roomId: null },
+  });
+  // The link may have been sent, so it asks before that is lost.
+  expect(isTouched(made, mine, true)).toBe(true);
+  // The server makes the room of a shared event, and is told of no other.
+  expect(inputOf({ ...made, calendar: "shared" }, range)).not.toHaveProperty(
+    "roomId",
+  );
+});
+
+it("keeps the room of a private event, and never takes over a shared one", () => {
+  const roomOf = (isPrivate?: true) => {
+    const event = {
+      ...{ isPrivate, reminders: [], conference: "ROOM", roomId: "room-1" },
+    } as unknown as CalendarEvent;
+    return formOf({ start, end, allDay: false, guests: [me], event }, true)
+      .roomId;
+  };
+  expect(roomOf(true)).toBe("room-1");
+  expect(roomOf()).toBeNull();
 });
 
 it("opens a new event in the calendar that is asked for", () => {

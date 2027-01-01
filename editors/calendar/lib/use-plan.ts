@@ -5,6 +5,7 @@
 import { useRef, useState } from "react";
 import type { CalendarEvent, EventInput } from "./api.js";
 import type { CalendarKind, CalendarOption } from "./private/calendars.js";
+import { plainError } from "./plain-error.js";
 import {
   formOf,
   inputOf,
@@ -27,9 +28,21 @@ export type Plan = {
   /** It asks whether what was typed may go. */
   isAsking: boolean;
   isSaving: boolean;
+  /** The meeting room of a private event is being made. */
+  isMakingRoom: boolean;
+  /** Why there is no room, after somebody asked for one. */
+  roomProblem: string | null;
   problem: string | null;
   /** How often it asked, so that "back" on a phone counts each time. */
   asked: number;
+};
+
+/** Meeting rooms for private events: the shared calendar knows nothing of them. */
+export type Rooms = {
+  /** Whether the reader may open one here. */
+  mayMake: boolean;
+  make: () => Promise<string>;
+  linkOf: (roomId: string) => string;
 };
 
 export type Planning = ReturnType<typeof usePlan>;
@@ -45,6 +58,7 @@ export function usePlan(
     calendar: CalendarKind,
     event?: CalendarEvent,
   ) => Promise<boolean>,
+  rooms: Rooms,
 ) {
   const [plan, setPlan] = useState<Plan | null>(null);
   const first = useRef<EventForm | null>(null);
@@ -59,6 +73,7 @@ export function usePlan(
           form,
           range: rangeOf(form) ?? before.range,
           isAsking: false,
+          roomProblem: null,
           problem: null,
         },
     );
@@ -70,6 +85,7 @@ export function usePlan(
   return {
     plan,
     calendars,
+    rooms,
     isTyped,
     start(draft: Draft, isFull = false) {
       const form = formOf(draft, live);
@@ -77,10 +93,29 @@ export function usePlan(
       setPlan({
         ...{ id: ++count, event: draft.event, form, isFull },
         range: { start: draft.start, end: draft.end },
-        ...{ isAsking: false, isSaving: false, problem: null, asked: 0 },
+        ...{ isAsking: false, isSaving: false, isMakingRoom: false },
+        ...{ roomProblem: null, problem: null, asked: 0 },
       });
     },
     change,
+    /** At once and not with the event, so that the link can be sent already. */
+    async makeRoom() {
+      if (!plan || plan.isMakingRoom) return;
+      if (plan.form.roomId) return change({ ...plan.form, conference: "ROOM" });
+      patch({ isMakingRoom: true, roomProblem: null });
+      const made = await rooms.make().then(
+        (roomId) => ({ form: { conference: "ROOM", roomId } as const }),
+        (cause: unknown) => ({
+          form: {},
+          roomProblem: plainError(cause, "make the meeting room"),
+        }),
+      );
+      setPlan((now) => {
+        if (now?.id !== plan.id) return now;
+        const form = { ...now.form, ...made.form };
+        return { ...now, ...made, form, isMakingRoom: false };
+      });
+    },
     /** From the calendar: the mark was moved, or another time was dragged. */
     mark(range: Range, allDay = false) {
       if (plan) change(withRange(plan.form, range, allDay));
@@ -99,7 +134,7 @@ export function usePlan(
     keep: () => patch({ isAsking: false }),
     discard: () => setPlan(null),
     async save() {
-      if (!plan || plan.isSaving) return;
+      if (!plan || plan.isSaving || plan.isMakingRoom) return;
       const range = rangeOf(plan.form);
       const problem = problemOf(plan.form);
       if (problem || !range) {

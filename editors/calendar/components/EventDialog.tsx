@@ -18,7 +18,7 @@ export function EventDialog({
 }) {
   const { plan, change, save, discard, isTyped } = planning;
   if (!plan) return null;
-  const { event, form, isSaving, problem } = plan;
+  const { event, form, isSaving, isMakingRoom, problem } = plan;
   return (
     <Dialog
       title={event ? "Edit event" : "New event"}
@@ -32,7 +32,7 @@ export function EventDialog({
             type="submit"
             form="calendar-event"
             variant="primary"
-            disabled={isSaving}
+            disabled={isSaving || isMakingRoom}
           >
             {isSaving ? "Saving…" : event ? "Save changes" : "Create event"}
           </Button>
@@ -63,12 +63,11 @@ export function EventDialog({
           </p>
         )}
         <EventFields
+          planning={planning}
           plan={plan}
           snapshot={snapshot}
           me={me}
           live={live}
-          calendars={planning.calendars}
-          onChange={change}
         />
       </form>
     </Dialog>

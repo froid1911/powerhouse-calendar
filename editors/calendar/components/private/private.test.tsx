@@ -33,6 +33,7 @@ const event: CalendarEvent = {
   attendees: [{ id: "ada", name: "Ada", email: null, response: "YES" }],
 };
 const shared: CalendarEvent = { ...event, isPrivate: undefined };
+const room = { conference: "ROOM", conferenceUrl: null, roomId: "r1" } as const;
 const snapshotOf = (...events: CalendarEvent[]) =>
   ({
     ...{ events, members: [], availability: [], defaultDurationMinutes: 30 },
@@ -84,7 +85,7 @@ it("marks a private event in every view, and a shared one in none", () => {
   }
 });
 
-const card = (it: CalendarEvent, calls: object = {}) =>
+const card = (it: CalendarEvent, calls: object | null = {}) =>
   draw(
     <EventCard
       entry={entriesBetween([it], day, new Date(2027, 2, 9))[0]}
@@ -95,7 +96,7 @@ const card = (it: CalendarEvent, calls: object = {}) =>
       canAnswer
       guestApi={calls as never}
       answersApi={calls as never}
-      meetingLink={() => ""}
+      meetingLink={(roomId) => `https://connect.example/?meet=${roomId}`}
       eventLink={() => "https://connect.example/?event=secret-id"}
       onJoin={nothing}
       onEdit={nothing}
@@ -124,35 +125,76 @@ it("shows a private event without people, answers or links to pass on", () => {
   expect(team.text).toContain("Are you coming?");
 });
 
+it("passes on the link of a private event's meeting room, and no more", () => {
+  const far = card({ ...event, ...room });
+  expect(far.text).toMatch(/Join the call.*Copy link/);
+  expect(far.text).toContain("copy a guest link here on the day");
+  expect(far.text).not.toContain("Copy guest link");
+  expect(far.html).not.toMatch(/Download|Email|Copy a link to this event/);
+  // Whoever may not invite guests reads nothing of them.
+  expect(card({ ...event, ...room }, null).text).not.toMatch(/guest/i);
+
+  vi.useFakeTimers({ now: new Date(2027, 2, 8, 8) });
+  const today = card({ ...event, ...room });
+  vi.useRealTimers();
+  expect(today.text).toContain("Copy guest link");
+  expect(today.text).not.toContain("on the day");
+});
+
 const planOf = (more: Partial<EventForm>, of?: CalendarEvent): Plan => {
   const draft = { start, end, allDay: false, guests: [], event: of };
   return {
     ...{ id: 1, event: of, form: { ...formOf(draft, true), ...more } },
     ...{ range: { start, end }, isFull: false, isAsking: false },
-    ...{ isSaving: false, problem: null, asked: 0 },
+    ...{ isSaving: false, isMakingRoom: false, roomProblem: null },
+    ...{ problem: null, asked: 0 },
   };
 };
-const fields = (plan: Plan, calendars = BOTH) =>
-  draw(
+const draft = (plan: Plan, calendars = BOTH, mayMake = true) => {
+  const rooms = {
+    ...{ mayMake, make: async () => "r1" },
+    linkOf: (roomId: string) => `https://connect.example/?meet=${roomId}`,
+  };
+  const planning = { plan, calendars, rooms } as unknown as Planning;
+  return draw(
     <EventFields
+      planning={planning}
       plan={plan}
       snapshot={snapshotOf()}
       me="ada"
       live
-      calendars={calendars}
-      onChange={nothing}
     />,
-  ).text;
+  );
+};
+const fields = (plan: Plan, calendars = BOTH) => draft(plan, calendars).text;
 
-it("asks first in which calendar, and takes guests and the room away", () => {
+it("asks first in which calendar, and takes the guests away", () => {
   const open = fields(planOf({}));
   expect(open.trim()).toMatch(/^Team Private/);
   expect(open).toMatch(/Meeting room.*Guests/);
   const mine = fields(planOf({ calendar: "private" }));
   expect(mine).toContain("Only you see this, and only in this browser.");
-  expect(mine).toMatch(/Other link No call/);
-  expect(mine).not.toMatch(/Meeting room|Guests/);
+  expect(mine).toMatch(/Meeting room Other link No call/);
+  expect(mine).not.toMatch(/Guests|own room|Copy link/);
   expect(fields(planOf({}), BOTH.slice(0, 1))).not.toContain("Private");
+});
+
+it("shows the link of a private event's room as soon as it is made", () => {
+  const mine = { calendar: "private", conference: "ROOM" } as const;
+  const made = draft(planOf({ ...mine, roomId: "r1" }));
+  expect(made.html).toContain('value="https://connect.example/?meet=r1"');
+  expect(made.text).toMatch(/Copy link Send it to anyone in this calendar/);
+  const making = draft({ ...planOf(mine), isMakingRoom: true });
+  expect(making.text).toContain("Making the meeting room…");
+  expect(making.html.match(/disabled=""/g)).toHaveLength(3);
+  const roomProblem = "We couldn't make the meeting room.";
+  const failed = draft({ ...planOf(mine), roomProblem });
+  expect(failed.text).toMatch(/No call We couldn't make the meeting room\./);
+  // Without calls here, or without the right to plan for others, there is none.
+  const without = (more: Partial<EventForm>) =>
+    draft(planOf({ ...mine, ...more }), BOTH, false).text;
+  expect(without({})).not.toContain("Meeting room");
+  expect(without({ roomId: "r1" })).toContain("Meeting room");
 });
 
 it("says what moving an event to the other calendar means", () => {
@@ -162,6 +204,9 @@ it("says what moving an event to the other calendar means", () => {
   expect(fields(planOf({ calendar: "shared" }, event))).toContain(
     "Everyone here will see it.",
   );
+  expect(
+    fields(planOf({ calendar: "shared" }, { ...event, ...room })),
+  ).toContain("Everyone here will see it, and it gets a new meeting room.");
   expect(fields(planOf({}, event))).not.toContain("may have seen it");
 });
 

@@ -135,7 +135,11 @@ export function CalendarApp() {
     [view, date, firstDay],
   );
   const live = features?.live ?? false;
-  const planning = usePlan(live, options, save);
+  const planning = usePlan(live, options, save, {
+    mayMake: mayShare && live,
+    make: makeRoom,
+    linkOf: meetingLink,
+  });
   const { plan } = planning;
   /** The view that a press on a date led away from, for "back" on a phone. */
   const [cameFrom, setCameFrom] = useState<ScheduleView | null>(null);
@@ -396,11 +400,16 @@ export function CalendarApp() {
       );
   }
 
+  /** A room that no event of the shared calendar names. */
+  async function makeRoom(): Promise<string> {
+    if (!api) throw new Error("The calendar isn't open yet. Try again.");
+    return (await api.startInstantRoom()).id;
+  }
+
   async function meetNow() {
-    if (!api) return;
     setStartingCall(true);
     try {
-      setMeeting((await api.startInstantRoom()).id);
+      setMeeting(await makeRoom());
     } catch (cause) {
       notify(plainError(cause, "start the call"), "error");
     }

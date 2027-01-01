@@ -35,7 +35,8 @@ function planOf(
   const draft = { ...range, allDay, guests: [], event: more.event };
   return {
     ...{ id: 1, form: formOf(draft, false), range, isFull: false, asked: 0 },
-    ...{ isAsking: false, isSaving: false, problem: null, ...more },
+    ...{ isAsking: false, isSaving: false, isMakingRoom: false },
+    ...{ roomProblem: null, problem: null, ...more },
   };
 }
 const wholeDay = (index: number) => ({

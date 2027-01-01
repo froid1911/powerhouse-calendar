@@ -6,14 +6,17 @@ import { Icon } from "../icons.js";
 
 /** What it means to be in the chosen calendar, where that isn't plain. */
 export function calendarNote(
-  { calendar }: EventForm,
+  { calendar, conference }: EventForm,
   event?: CalendarEvent,
 ): string | null {
   const isMoved =
     event && calendar !== (event.isPrivate ? "private" : "shared");
   if (calendar === "private")
     return `Only you see this, and only in this browser.${isMoved ? " Others may have seen it already, and its guests are taken off." : ""}`;
-  return isMoved ? "Everyone here will see it." : null;
+  if (!isMoved) return null;
+  return event.roomId && conference === "ROOM"
+    ? "Everyone here will see it, and it gets a new meeting room."
+    : "Everyone here will see it.";
 }
 
 /** In which calendar an event is. With only one there is nothing to choose. */

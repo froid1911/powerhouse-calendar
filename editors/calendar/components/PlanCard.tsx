@@ -167,7 +167,11 @@ export function PlanCard({ planning, me }: { planning: Planning; me: string }) {
             <Button variant="plain" onClick={planning.open}>
               More options
             </Button>
-            <Button type="submit" variant="primary" disabled={plan.isSaving}>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={plan.isSaving || plan.isMakingRoom}
+            >
               {plan.isSaving ? "Saving…" : "Save"}
             </Button>
           </>

@@ -14,6 +14,7 @@ export type PrivateEvent = Pick<
   | "timezone"
   | "conference"
   | "conferenceUrl"
+  | "roomId"
   | "color"
   | "recurrence"
   | "recurrenceUntil"
@@ -28,6 +29,7 @@ const moment = (value: unknown) =>
   typeof value === "string" && Number.isFinite(Date.parse(value))
     ? new Date(value).toISOString()
     : null;
+const isId = (id: string | null) => id !== null && /^[\w-]{1,100}$/.test(id);
 const isHttps = (url: string | null): url is string =>
   url !== null && url.length <= 2000 && /^https:\/\/[^\s/]+\S*$/i.test(url);
 
@@ -46,8 +48,13 @@ export function readEvent(value: unknown): PrivateEvent | null {
   ];
   if (!id || !startAt || !endAt || endAt <= startAt) return null;
   const url = text(from.conferenceUrl);
+  const room = text(from.roomId);
   const conference: Conference =
-    from.conference === "LINK" && isHttps(url) ? "LINK" : "NONE";
+    from.conference === "LINK" && isHttps(url)
+      ? "LINK"
+      : from.conference === "ROOM" && isId(room)
+        ? "ROOM"
+        : "NONE";
   const recurrence =
     text(from.recurrence) && String(from.recurrence) in REPEAT_LABELS
       ? (from.recurrence as Recurrence)
@@ -67,6 +74,7 @@ export function readEvent(value: unknown): PrivateEvent | null {
     timezone: text(from.timezone) ?? "UTC",
     conference,
     conferenceUrl: conference === "LINK" ? url : null,
+    roomId: conference === "ROOM" ? room : null,
     color: text(from.color),
     recurrence,
     recurrenceUntil: recurrence && moment(from.recurrenceUntil),
@@ -88,7 +96,7 @@ export function shownEvent(
 ): CalendarEvent {
   return {
     ...event,
-    ...{ isPrivate: true, status: "PLANNED", roomId: null },
+    ...{ isPrivate: true, status: "PLANNED" },
     createdBy: owner.id,
     attendees: [{ ...owner, email: null, response: "YES" }],
     reminders:

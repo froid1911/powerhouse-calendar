@@ -166,6 +166,8 @@ export type EventInput = {
   reminderMinutes: number | null;
   attendeeIds: string[];
   guestEmails: string[];
+  /** Only for a private event. A shared one gets its room from the server. */
+  roomId?: string | null;
 };
 
 const SNAPSHOT = `

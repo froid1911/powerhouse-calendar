@@ -11,6 +11,7 @@ import {
   callLink,
   downloadIcs,
   isPast,
+  isWithinADay,
   mailtoLink,
   outsideGuests,
 } from "../lib/invite.js";
@@ -124,14 +125,16 @@ export function EventCard({
   const isPrivate = Boolean(event.isPrivate);
   const link = callLink(event, meetingLink);
   const outside = outsideGuests(event);
+  // Without an event in the shared calendar, a guest link works for a day.
+  const isTooSoon = isPrivate && !isWithinADay(entry);
   const guestRoom =
-    guestApi && event.conference === "ROOM" && !isPast(event)
+    guestApi && event.conference === "ROOM" && !isPast(event) && !isTooSoon
       ? event.roomId
       : null;
   const guestLink = useGuestLink(guestApi, guestRoom, notify);
   const { answers, remove } = useGuestAnswers(
     answersApi,
-    event.conference === "ROOM" ? event.roomId : null,
+    event.conference === "ROOM" && !isPrivate ? event.roomId : null,
     notify,
   );
   const everybody = event.attendees.length + answers.length;
@@ -298,10 +301,17 @@ export function EventCard({
         )}
         {event.conference !== "NONE" && (
           <Line icon="video">
-            <div className="flex items-center gap-1">
+            <div
+              className={`flex flex-wrap items-center ${isPrivate ? "gap-2" : "gap-1"}`}
+            >
               <Button variant="primary" onClick={onJoin}>
                 Join the call
               </Button>
+              {link && isPrivate && event.conference === "ROOM" && (
+                <Button icon="copy" onClick={() => onCopy(link)}>
+                  Copy link
+                </Button>
+              )}
               {link && !isPrivate && (
                 <IconButton
                   icon="copy"
@@ -317,6 +327,12 @@ export function EventCard({
             {event.conference === "LINK" && event.conferenceUrl && (
               <p className="mt-1 truncate text-(--cal-dim)">
                 {new URL(event.conferenceUrl).host}
+              </p>
+            )}
+            {guestApi && event.roomId && isTooSoon && !isPast(event) && (
+              <p className="mt-2 text-xs text-(--cal-dim)">
+                For somebody without an account, copy a guest link here on the
+                day of the meeting.
               </p>
             )}
             {guestLink && (

@@ -74,13 +74,35 @@ describe("a private calendar", () => {
     expect(ana.get()).toEqual({ events: [] });
   });
 
-  it("never holds guests or a meeting room", async () => {
+  it("never holds guests", async () => {
     const { events } = await ana.createEvent(
       "e1",
-      input("Talk", { conference: "ROOM", attendeeIds: [BEN.id] }),
+      input("Talk", { attendeeIds: [BEN.id] }),
     );
-    expect(events[0]).toMatchObject({ conference: "NONE", roomId: null });
     expect(events[0]?.attendees.map(({ id }) => id)).toEqual([ANA.id]);
+  });
+
+  it("keeps the meeting room that was made for it", async () => {
+    const room = { conference: "ROOM", roomId: "room-1" } as const;
+    const { events } = await ana.createEvent("e1", input("Talk", room));
+    expect(events[0]).toMatchObject({ ...room, conferenceUrl: null });
+    const moved = await ana.updateEvent("e1", {
+      endAt: "2027-01-12T11:00:00.000Z",
+    });
+    expect(moved.events[0]).toMatchObject(room);
+    expect(readCopy(makeCopy(moved.events)).events[0]).toMatchObject(room);
+    const without = { conference: "NONE", roomId: null } as const;
+    const { events: after } = await ana.updateEvent("e1", without);
+    expect(after[0]).toMatchObject(without);
+  });
+
+  it("has no room without one, or with an address in its place", async () => {
+    for (const roomId of [undefined, null, "", "a/b?c", "x".repeat(101)]) {
+      const wrong = { conference: "ROOM", roomId } as const;
+      const { events } = await ana.createEvent("e1", input("Talk", wrong));
+      expect(events[0]).toMatchObject({ conference: "NONE", roomId: null });
+      await ana.removeEvent("e1");
+    }
   });
 
   it("asks the browser to keep it, and goes on when that is refused", async () => {

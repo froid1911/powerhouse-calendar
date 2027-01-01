@@ -10,7 +10,7 @@ A shared team calendar for Powerhouse drives: day, week, month and agenda views,
 - **Invite**: add members by name, or anyone by email address. The dialog shows who is busy at that time. Members answer with yes, no or maybe.
 - **Meet**: each event has its own room with camera, microphone, screen sharing, chat, reactions and raised hands. Hosts can lock the room, remove somebody, or end the call for everyone. **Meet now** opens a room without an event.
 - **Use another call**: an event can hold a Google Meet, Zoom or Teams link instead of a room.
-- **Keep something to yourself**: whoever is signed in also has a private calendar. Choose **Private** in the form of an event, and only you see it, marked with a lock. It has no guests and no meeting room. See [Private calendar](#private-calendar).
+- **Keep something to yourself**: whoever is signed in also has a private calendar. Choose **Private** in the form of an event, and only you see it, marked with a lock. It has no guests, but it can have a meeting room whose link you pass on yourself. See [Private calendar](#private-calendar).
 - **Ask a bot**: a bot in Power Chat on the same Switchboard can be connected to the calendar. It tells what is on, who comes and when people are free, and proposes to add, change or cancel a meeting on a card that a person confirms. It has the rights of whoever runs it, and never passes on mail addresses, links of calls or what is said in a meeting.
 
 ## Use it
@@ -58,11 +58,12 @@ The microphone ring shows outgoing sound. Phones use echo guard and computers su
 
 ## Private calendar
 
-- **It never leaves the browser.** Nothing of it goes to the Switchboard, to the bots or to other people. So it isn't on your other devices either, and nobody can bring it back for you.
+- **It never leaves the browser.** Nothing of it goes to the Switchboard, to the bots or to other people (a meeting room is the one exception, see the next point). So it isn't on your other devices either, and nobody can bring it back for you.
+- **A meeting that the team doesn't see.** Choose **Meeting room** in the form of a private event: the room is made at once, and its link is there to copy. Any member of the calendar who has the link can join. The Switchboard gets only a room named "Ana's meeting", as **Meet now** makes them: no title, no time and no notes. For somebody without an account, the event offers a guest link from the day before, because such a link works for 24 hours. The room stays when the event is deleted.
 - **Clearing the browser's data removes it.** Save a copy in the settings now and then. **Bring in a copy** adds the events that are missing.
 - **Others who use the same browser profile** could read it, even though the calendar shows it only to the person who is signed in.
 - **Switch each calendar on or off** in the sidebar. Reminders of a calendar that is switched off still come.
-- **An event can move** between the two calendars: change it in its form. On the way to the private one it loses its guests, and others may have seen it already.
+- **An event can move** between the two calendars: change it in its form. On the way to the private one it loses its guests, and others may have seen it already. Its meeting room doesn't move with it, so pass on the new link.
 - **Deleting the private calendar** in the settings removes all of it at once.
 
 For developers: the events are one entry in the browser's `localStorage`, and not a document in Connect's own database. Each tab of Connect writes back its own state of that whole database, so a tab that was open before would wipe what another one saved (`editors/calendar/lib/private/kept.ts`).

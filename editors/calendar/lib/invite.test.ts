@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { CalendarEvent } from "./api.js";
-import { isPast, mailtoLink } from "./invite.js";
+import { isPast, isWithinADay, mailtoLink } from "./invite.js";
 
 const eventWith = (...emails: string[]): CalendarEvent => ({
   ...{ id: "evt-1", title: "Planning", description: null, location: null },
@@ -90,4 +90,19 @@ it("knows when no date is left to join", () => {
   const days = { allDay: true, endAt: "2027-01-03T00:00:00.000Z" };
   expect(at("2027-01-03T10:00:00Z", days)).toBe(false);
   expect(at("2027-01-04T01:00:00Z", days)).toBe(true);
+});
+
+it("knows whether a guest link that is made now still works then", () => {
+  const now = Date.parse("2027-01-12T10:00:00.000Z");
+  const entry = (start: string, end: string) => ({
+    start: new Date(start),
+    end: new Date(end),
+  });
+  const within = (start: string, end: string) =>
+    isWithinADay(entry(start, end), now);
+  expect(within("2027-01-12T15:00Z", "2027-01-12T16:00Z")).toBe(true);
+  expect(within("2027-01-13T09:00Z", "2027-01-13T10:00Z")).toBe(true);
+  expect(within("2027-01-13T09:30Z", "2027-01-13T10:30Z")).toBe(false);
+  // It goes on for longer than a day, and has begun.
+  expect(within("2027-01-12T00:00Z", "2027-01-14T00:00Z")).toBe(true);
 });

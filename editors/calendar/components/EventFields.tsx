@@ -13,13 +13,13 @@ import {
   formatRange,
   REPEAT_LABELS,
 } from "../lib/schedule.js";
-import type { CalendarOption } from "../lib/private/calendars.js";
-import type { Plan } from "../lib/use-plan.js";
+import type { Plan, Planning } from "../lib/use-plan.js";
 import { ColorChoice } from "./ColorChoice.js";
 import { Icon, type IconName } from "./icons.js";
 import { PeoplePicker } from "./PeoplePicker.js";
 import { CalendarChoice, calendarNote } from "./private/CalendarChoice.js";
-import { Input, Select } from "./ui.js";
+import { RoomLink } from "./private/RoomLink.js";
+import { Input, Notice, Select, Spinner } from "./ui.js";
 
 const REMINDERS = [
   { value: "", label: "No reminder" },
@@ -52,20 +52,19 @@ function Row({ icon, children }: { icon: IconName; children: ReactNode }) {
 
 /** All of an event but its title, in the dialog and in a phone's sheet. */
 export function EventFields({
-  plan: { form, event },
+  planning: { calendars, rooms, makeRoom, change: onChange },
+  plan: { form, event, isMakingRoom, roomProblem },
   snapshot,
   me,
   live,
-  calendars,
-  onChange,
 }: {
+  planning: Planning;
+  /** As long as a phone's sheet is on its way out, the one that was planned. */
   plan: Plan;
   snapshot: CalendarSnapshot;
   me: string;
   /** Whether this Switchboard can hold calls in meeting rooms. */
   live: boolean;
-  calendars: CalendarOption[];
-  onChange: (form: EventForm) => void;
 }) {
   const range = rangeOf(form);
   const call = callOf(form);
@@ -219,7 +218,8 @@ export function EventFields({
             className="inline-flex rounded-full bg-(--cal-hover) p-1 text-sm whitespace-nowrap"
           >
             {CONFERENCES.filter(
-              ({ value }) => value !== "ROOM" || !isPrivate,
+              ({ value }) =>
+                value !== "ROOM" || !isPrivate || rooms.mayMake || form.roomId,
             ).map((option) => (
               <label
                 key={option.value}
@@ -230,13 +230,31 @@ export function EventFields({
                   name="conference"
                   className="sr-only"
                   checked={call === option.value}
-                  onChange={() => set({ conference: option.value })}
+                  disabled={isMakingRoom}
+                  onChange={() =>
+                    isPrivate && option.value === "ROOM"
+                      ? void makeRoom()
+                      : set({ conference: option.value })
+                  }
                 />
                 {option.label}
               </label>
             ))}
           </div>
-          {call === "ROOM" && (
+          {isMakingRoom && (
+            <div className="mt-3">
+              <Spinner label="Making the meeting room…" />
+            </div>
+          )}
+          {call === "ROOM" && isPrivate && form.roomId && (
+            <RoomLink link={rooms.linkOf(form.roomId)} />
+          )}
+          {roomProblem && (
+            <div className="mt-2">
+              <Notice>{roomProblem}</Notice>
+            </div>
+          )}
+          {call === "ROOM" && !isPrivate && (
             <p className="mt-2 text-sm text-(--cal-dim)">
               {live
                 ? "The event gets its own room for video, screen sharing and chat."

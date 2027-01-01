@@ -235,7 +235,7 @@ export function PlanSheet({
                 type="submit"
                 variant="primary"
                 className="h-9"
-                disabled={plan.isSaving}
+                disabled={plan.isSaving || plan.isMakingRoom}
               >
                 {plan.isSaving ? "Saving…" : "Save"}
               </Button>
@@ -282,12 +282,11 @@ export function PlanSheet({
               </p>
             )}
             <EventFields
+              planning={planning}
               plan={plan}
               snapshot={snapshot}
               me={me}
               live={live}
-              calendars={planning.calendars}
-              onChange={change}
             />
           </div>
         </div>
