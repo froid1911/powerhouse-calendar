@@ -11,8 +11,11 @@ import { editorConfig } from "./config.js";
 /**
  * Connect draws its editor anew with each change in its own copies of the
  * drives, hundreds of times while they arrive.
+ *
+ * The app itself isn't wrapped: in a wrapped component React (19.2.6) leaves
+ * `useEffectEvent` with the first state for good, and no reminder ever came.
  */
-const App = memo(CalendarApp);
+const App = memo(() => <CalendarApp />);
 
 /** Editor component for the app */
 export default function Editor({ children }: EditorProps) {
