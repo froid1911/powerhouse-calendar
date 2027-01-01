@@ -2,7 +2,6 @@ import {
   getDriveName,
   makeDriveSlug,
   usePHNavigation,
-  usePHToast,
   useSelectedDriveSafe,
 } from "@powerhousedao/reactor-browser";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -19,6 +18,7 @@ import { useIdentity, type Identity } from "./identity.js";
 import { isPageHidden } from "./page.js";
 import { plainError } from "./plain-error.js";
 import { dateOf, type Entry } from "./schedule.js";
+import { showToast, type ToastKind } from "./toast.js";
 
 /** Catches changes that reach the document without the API, such as another tool's. */
 const REFRESH_MS = 60_000;
@@ -106,7 +106,7 @@ export type Calendar = {
     onError?: (message: string) => void,
   ) => Promise<boolean>;
   reload: () => void;
-  notify: (message: string, type?: "success" | "error" | "info") => void;
+  notify: (message: string, type?: ToastKind) => void;
   /** The link that opens a meeting in this calendar. */
   meetingLink: (roomId: string) => string;
   /** The link that opens this calendar with one date of an event. */
@@ -118,7 +118,6 @@ export function useCalendar(): Calendar {
   const [drive] = useSelectedDriveSafe();
   const driveId = drive?.header.id;
   const identity = useIdentity();
-  const toast = usePHToast();
   const navigation = usePHNavigation();
   const [snapshot, setSnapshot] = useState<CalendarSnapshot | null>(null);
   const [features, setFeatures] = useState<CalendarFeatures | null>(null);
@@ -190,11 +189,6 @@ export function useCalendar(): Calendar {
     };
   }, [api, load]);
 
-  const notify = useCallback<Calendar["notify"]>(
-    (message, type = "success") => toast?.(message, { type }),
-    [toast],
-  );
-
   const run = useCallback<Calendar["run"]>(
     async (what, change, onError) => {
       if (!api) return false;
@@ -205,11 +199,11 @@ export function useCalendar(): Calendar {
       } catch (cause) {
         const message = plainError(cause, what);
         if (onError) onError(message);
-        else notify(message, "error");
+        else showToast(message, "error");
         return false;
       }
     },
-    [api, notify],
+    [api],
   );
 
   const linkTo = useCallback(
@@ -256,7 +250,7 @@ export function useCalendar(): Calendar {
       setStatus("loading");
       void load(api, () => true, true);
     },
-    notify,
+    notify: showToast,
     meetingLink,
     eventLink,
   };

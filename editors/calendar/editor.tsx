@@ -6,6 +6,7 @@ import { useSetPHAppConfig } from "@powerhousedao/reactor-browser";
 import type { EditorProps } from "document-model";
 import { memo } from "react";
 import { CalendarApp } from "./components/CalendarApp.js";
+import { Toaster } from "./components/Toaster.js";
 import { editorConfig } from "./config.js";
 
 /**
@@ -15,7 +16,12 @@ import { editorConfig } from "./config.js";
  * The app itself isn't wrapped: in a wrapped component React (19.2.6) leaves
  * `useEffectEvent` with the first state for good, and no reminder ever came.
  */
-const App = memo(() => <CalendarApp />);
+const App = memo(() => (
+  <>
+    <CalendarApp />
+    <Toaster />
+  </>
+));
 
 /** Editor component for the app */
 export default function Editor({ children }: EditorProps) {

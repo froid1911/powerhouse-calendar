@@ -1,7 +1,8 @@
 /* The calendar's own look. The app and the guests' page both import it. */
 
 /* The palette. It follows Connect's light and dark theme. */
-.cal-app {
+.cal-app,
+.cal-toasts {
   --cal-canvas: #f3f6fb;
   --cal-surface: #ffffff;
   --cal-raised: #ffffff;
@@ -20,7 +21,7 @@
   color: var(--cal-ink);
   color-scheme: light;
 }
-:root.dark .cal-app {
+:root.dark :is(.cal-app, .cal-toasts) {
   --cal-canvas: #11141b;
   --cal-surface: #181c25;
   --cal-raised: #222734;

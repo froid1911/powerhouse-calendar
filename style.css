@@ -4,3 +4,4 @@
 /* Connect's tokens, rules and classes, generated in this one build. */
 @import "@powerhousedao/connect/tailwind.css";
 @import "./editors/calendar/calendar.css" layer(external-packages);
+@import "./editors/calendar/toast.css" layer(external-packages);
