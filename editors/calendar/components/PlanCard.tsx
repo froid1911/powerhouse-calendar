@@ -3,22 +3,28 @@ import { entryWhen } from "../lib/schedule.js";
 import { useLeaving, useLast } from "../lib/phone/leaving.js";
 import type { Plan, Planning } from "../lib/use-plan.js";
 import { Icon } from "./icons.js";
+import { CalendarChoice, calendarNote } from "./private/CalendarChoice.js";
 import { Avatar, Button, IconButton } from "./ui.js";
 
 /** "Thursday 31 December, 14:00 – 14:30" */
 export const planWhen = ({ form, range }: Plan) =>
   entryWhen({ ...range, allDay: form.allDay });
 
-/** The time and the guests, each of which opens the whole form. */
+/** The calendar, then the time and the guests, which open the whole form. */
 export function PlanSummary({
+  planning: { calendars, change },
   plan,
   me,
   onOpen,
 }: {
+  planning: Planning;
+  /** As long as the card is on its way out, it is the one that was planned. */
   plan: Plan;
   me: string;
   onOpen: () => void;
 }) {
+  const note = calendarNote(plan.form, plan.event);
+  const isPrivate = plan.form.calendar === "private";
   const others = plan.form.guests.filter((guest) => guest.id !== me);
   const line = (icon: ReactNode, text: string, isDim = false) => (
     <button
@@ -36,17 +42,38 @@ export function PlanSummary({
   );
   return (
     <>
+      {calendars.length > 1 && (
+        <div className="flex h-12 items-center gap-4 px-2">
+          <span className="grid w-6 shrink-0 place-items-center text-(--cal-dim)">
+            <Icon name="calendar" />
+          </span>
+          <CalendarChoice
+            calendars={calendars}
+            form={plan.form}
+            onChange={change}
+          />
+        </div>
+      )}
       {line(<Icon name="clock" />, planWhen(plan))}
-      {others.length > 0
-        ? line(
-            <Avatar
-              id={others[0].id}
-              name={others[0].name}
-              className="size-6 text-[10px]"
-            />,
-            others.map((guest) => guest.name).join(", "),
-          )
-        : line(<Icon name="personAdd" />, "Add people", true)}
+      {isPrivate && note ? (
+        <p className="flex min-h-11 items-center gap-4 px-2 text-sm leading-4.5 text-(--cal-dim)">
+          <span className="grid w-6 shrink-0 place-items-center">
+            <Icon name="lock" />
+          </span>
+          <span className="line-clamp-2">{note}</span>
+        </p>
+      ) : others.length > 0 ? (
+        line(
+          <Avatar
+            id={others[0].id}
+            name={others[0].name}
+            className="size-6 text-[10px]"
+          />,
+          others.map((guest) => guest.name).join(", "),
+        )
+      ) : (
+        line(<Icon name="personAdd" />, "Add people", true)
+      )}
     </>
   );
 }
@@ -157,7 +184,12 @@ export function PlanCard({ planning, me }: { planning: Planning; me: string }) {
         }
         className="mt-1 mb-1 w-full bg-transparent py-1.5 pl-12 text-xl text-(--cal-ink) placeholder:text-(--cal-dim) focus:outline-none!"
       />
-      <PlanSummary plan={plan} me={me} onOpen={planning.open} />
+      <PlanSummary
+        planning={planning}
+        plan={plan}
+        me={me}
+        onOpen={planning.open}
+      />
     </form>
   );
 }

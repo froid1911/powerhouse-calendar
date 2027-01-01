@@ -4,7 +4,9 @@ import { rememberProfile } from "../lib/identity.js";
 import { WEEKDAY_NAMES } from "../lib/schedule.js";
 import type { Calendar } from "../lib/use-calendar.js";
 import { setWeekStart, useWeekStart, WEEK_STARTS } from "../lib/week-start.js";
+import type { Mine } from "../lib/private/use-private-calendar.js";
 import { MembersSection } from "./MembersSection.js";
+import { PrivateSection } from "./private/PrivateSection.js";
 import { Button, Dialog, Field, Input, Select } from "./ui.js";
 
 const DURATIONS = [15, 25, 30, 45, 50, 60, 90, 120];
@@ -20,9 +22,11 @@ const shortDay = (day: Weekday) => day[0] + day.slice(1, 3).toLowerCase();
 
 export function SettingsDialog({
   calendar,
+  mine,
   onClose,
 }: {
   calendar: Calendar;
+  mine: Mine;
   onClose: () => void;
 }) {
   const { snapshot, me, run, notify, identity } = calendar;
@@ -174,6 +178,7 @@ export function SettingsDialog({
             </Field>
           </div>
         </section>
+        <PrivateSection mine={mine} />
         <fieldset disabled={!manages} className="disabled:opacity-60">
           <h3 className="mb-3 font-medium">Calendar</h3>
           <div className="grid gap-4 sm:grid-cols-2">

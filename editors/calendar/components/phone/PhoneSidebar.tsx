@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { CalendarSnapshot } from "../../lib/api.js";
 import { useSwipe } from "../../lib/phone/use-swipe.js";
 import type { Entry, ScheduleView } from "../../lib/schedule.js";
@@ -12,7 +13,8 @@ export function PhoneSidebar({
   view,
   me,
   isLeaving,
-  canCreate,
+  mayShare,
+  calendars,
   live,
   startingCall,
   onView,
@@ -26,7 +28,8 @@ export function PhoneSidebar({
   view: ScheduleView;
   me: string;
   isLeaving: boolean;
-  canCreate: boolean;
+  mayShare: boolean;
+  calendars: ReactNode;
   live: boolean;
   startingCall: boolean;
   onView: (view: ScheduleView) => void;
@@ -75,16 +78,17 @@ export function PhoneSidebar({
           <Button
             icon="video"
             className="h-11 w-full rounded-2xl"
-            disabled={!canCreate || !live || startingCall}
+            disabled={!mayShare || !live || startingCall}
             title={live ? undefined : "Video calls aren't set up here yet"}
             onClick={onMeetNow}
           >
             {startingCall ? "Opening the room…" : "Meet now"}
           </Button>
+          {calendars}
           <People
             snapshot={snapshot}
             me={me}
-            canCreate={canCreate}
+            canCreate={mayShare}
             onInvite={onInvite}
           />
         </div>

@@ -17,7 +17,7 @@ import { Button, IconButton, Notice } from "../ui.js";
 
 /** What of the sheet shows, as in calendar.css, without the screen's edge. */
 export const STRIP = 56;
-export const CARD = 208;
+export const CARD = 256;
 
 export type Sheet = { focusTitle: () => void };
 
@@ -263,7 +263,12 @@ export function PlanSheet({
         />
         <div className="relative min-h-0 flex-1">
           <div inert={isFull} className="cal-sheet-short absolute inset-x-1">
-            <PlanSummary plan={plan} me={me} onOpen={openAndWrite} />
+            <PlanSummary
+              planning={planning}
+              plan={plan}
+              me={me}
+              onOpen={openAndWrite}
+            />
           </div>
           <div
             ref={fields}
@@ -281,6 +286,7 @@ export function PlanSheet({
               snapshot={snapshot}
               me={me}
               live={live}
+              calendars={planning.calendars}
               onChange={change}
             />
           </div>

@@ -63,6 +63,10 @@
 .cal-app [data-hue="slate"] {
   --hue: #566075;
 }
+/* A private event without a colour of its own: quiet, as on paper. */
+.cal-app [data-hue="private"] {
+  --hue: #75695a;
+}
 :root.dark .cal-app [data-hue] {
   --hue: #9dc0fb;
   --hue-ink: #0c2652;
@@ -90,6 +94,10 @@
 :root.dark .cal-app [data-hue="slate"] {
   --hue: #b8c0d1;
   --hue-ink: #1f2634;
+}
+:root.dark .cal-app [data-hue="private"] {
+  --hue: #d6c8b4;
+  --hue-ink: #352a1b;
 }
 
 .cal-event {
@@ -229,7 +237,7 @@
   transform: translateY(calc(100% - 56px - env(safe-area-inset-bottom)));
 }
 .cal-sheet[data-stage="card"] {
-  transform: translateY(calc(100% - 208px - env(safe-area-inset-bottom)));
+  transform: translateY(calc(100% - 256px - env(safe-area-inset-bottom)));
 }
 .cal-sheet[data-stage="full"] {
   --open: 1;

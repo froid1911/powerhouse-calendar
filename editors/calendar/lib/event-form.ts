@@ -12,6 +12,7 @@ import {
   LOCAL_TIMEZONE,
   timeValue,
 } from "./schedule.js";
+import { kindOf, type CalendarKind } from "./private/calendars.js";
 
 export type Guest = { id: string; name: string; email: string | null };
 
@@ -22,9 +23,13 @@ export type Draft = {
   end: Date;
   allDay: boolean;
   guests: Guest[];
+  /** Where a new event goes. */
+  calendar?: CalendarKind;
 };
 
 export type EventForm = {
+  /** A private event has no guests and no room. What was chosen stays here. */
+  calendar: CalendarKind;
   title: string;
   allDay: boolean;
   /** As the fields hold them: empty while somebody types a date. */
@@ -62,6 +67,7 @@ export function formOf(draft: Draft, live: boolean): EventForm {
   const { event } = draft;
   return {
     ...whenOf(draft, draft.allDay),
+    calendar: event ? kindOf(event) : (draft.calendar ?? "shared"),
     title: event?.title ?? "",
     recurrence: event?.recurrence ?? "",
     until: event?.recurrenceUntil
@@ -76,6 +82,10 @@ export function formOf(draft: Draft, live: boolean): EventForm {
     guests: draft.guests,
   };
 }
+
+/** Nobody else could come to the meeting room of a private event. */
+export const callOf = ({ calendar, conference }: EventForm): Conference =>
+  calendar === "private" && conference === "ROOM" ? "NONE" : conference;
 
 /** The time it says, or null while a date is missing or the end comes first. */
 export function rangeOf(form: EventForm): Range | null {
@@ -124,16 +134,14 @@ const isSame = (a: EventForm, b: EventForm) =>
   JSON.stringify(a) === JSON.stringify(b);
 
 /**
- * Whether something would be lost. The time of a new event isn't: it is marked
- * again with one press.
+ * Whether something would be lost. The time of a new event isn't, nor is its
+ * calendar: they are chosen again with one press.
  */
 export function isTouched(form: EventForm, first: EventForm, isNew: boolean) {
   if (!isNew) return !isSame(form, first);
-  const { allDay, startDate, startTime, endDate, endTime } = first;
-  return !isSame(
-    { ...form, allDay, startDate, startTime, endDate, endTime },
-    first,
-  );
+  const { calendar, allDay, startDate, startTime, endDate, endTime } = first;
+  const same = { calendar, allDay, startDate, startTime, endDate, endTime };
+  return !isSame({ ...form, ...same }, first);
 }
 
 /** Why it can't be saved, or null. */
@@ -152,7 +160,9 @@ export function inputOf(
   { start, end }: Range,
   timezone = LOCAL_TIMEZONE,
 ): EventInput {
-  const { allDay, recurrence, until, conference, guests } = form;
+  const { allDay, recurrence, until } = form;
+  const conference = callOf(form);
+  const guests = form.calendar === "private" ? [] : form.guests;
   const isOutside = (guest: Guest) => guest.id.startsWith("mailto:");
   return {
     title: form.title.trim() || "Untitled",

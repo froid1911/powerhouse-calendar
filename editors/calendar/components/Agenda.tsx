@@ -12,8 +12,10 @@ import {
   startOfDay,
   type Entry,
 } from "../lib/schedule.js";
+import { eventHue } from "../lib/private/calendars.js";
 import { type OpenEntry } from "./EventChip.js";
 import { Icon } from "./icons.js";
+import { EventTitle } from "./private/EventTitle.js";
 import { Avatar, Button } from "./ui.js";
 
 const DAYS = 60;
@@ -94,7 +96,7 @@ export function Agenda({
               {entries.map((entry) => (
                 <li
                   key={entry.key}
-                  data-hue={entry.event.color ?? ""}
+                  data-hue={eventHue(entry.event)}
                   className="flex items-center rounded-xl pr-2 hover:bg-(--cal-hover)"
                 >
                   <button
@@ -111,7 +113,7 @@ export function Agenda({
                         : formatRange(entry.start, entry.end)}
                     </span>
                     <span className="min-w-0 truncate font-medium">
-                      {entry.event.title}
+                      <EventTitle event={entry.event} />
                     </span>
                     {entry.event.location && (
                       <span className="flex min-w-0 items-center gap-1 text-(--cal-dim) max-md:hidden!">
@@ -120,14 +122,17 @@ export function Agenda({
                       </span>
                     )}
                     <span className="ml-auto flex -space-x-1.5 max-md:hidden!">
-                      {entry.event.attendees.slice(0, 4).map((attendee) => (
-                        <Avatar
-                          key={attendee.id}
-                          id={attendee.id}
-                          name={attendee.name}
-                          className="size-6 text-[10px] ring-2 ring-(--cal-surface)"
-                        />
-                      ))}
+                      {!entry.event.isPrivate &&
+                        entry.event.attendees
+                          .slice(0, 4)
+                          .map((attendee) => (
+                            <Avatar
+                              key={attendee.id}
+                              id={attendee.id}
+                              name={attendee.name}
+                              className="size-6 text-[10px] ring-2 ring-(--cal-surface)"
+                            />
+                          ))}
                     </span>
                   </button>
                   {entry.event.conference !== "NONE" &&

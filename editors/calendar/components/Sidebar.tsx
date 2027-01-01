@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { CalendarSnapshot } from "../lib/api.js";
 import {
   addDays,
@@ -13,6 +14,7 @@ import { useNow } from "../lib/use-now.js";
 import { answerOf } from "./EventChip.js";
 import { Icon } from "./icons.js";
 import { MiniMonth } from "./MiniMonth.js";
+import { EventTitle } from "./private/EventTitle.js";
 import { Avatar, Button, IconButton } from "./ui.js";
 
 export function Sidebar({
@@ -20,6 +22,8 @@ export function Sidebar({
   date,
   me,
   canCreate,
+  mayShare,
+  calendars,
   live,
   startingCall,
   onDate,
@@ -32,6 +36,9 @@ export function Sidebar({
   date: Date;
   me: string;
   canCreate: boolean;
+  /** Whether others may be in it: for calls, and for events with people. */
+  mayShare: boolean;
+  calendars: ReactNode;
   live: boolean;
   startingCall: boolean;
   onDate: (date: Date) => void;
@@ -56,7 +63,7 @@ export function Sidebar({
         <Button
           icon="video"
           className="h-11 w-full rounded-2xl"
-          disabled={!canCreate || !live || startingCall}
+          disabled={!mayShare || !live || startingCall}
           title={live ? undefined : "Video calls aren't set up here yet"}
           onClick={onMeetNow}
         >
@@ -65,10 +72,11 @@ export function Sidebar({
       </div>
       <UpNext snapshot={snapshot} me={me} onJoin={onJoin} />
       <MiniMonth date={date} onDate={onDate} />
+      {calendars}
       <People
         snapshot={snapshot}
         me={me}
-        canCreate={canCreate}
+        canCreate={mayShare}
         onInvite={onInvite}
       />
     </div>
@@ -151,7 +159,7 @@ export function UpNext({
         {running ? "Happening now" : `Up next in ${formatDuration(minutes)}`}
       </p>
       <h2 className="mt-1 line-clamp-2 text-base font-medium">
-        {next.event.title}
+        <EventTitle event={next.event} />
       </h2>
       <p className="text-(--cal-dim)">
         {!isSameDay(next.start, now) && `${formatShortDay(next.start)}, `}

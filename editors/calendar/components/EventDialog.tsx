@@ -67,6 +67,7 @@ export function EventDialog({
           snapshot={snapshot}
           me={me}
           live={live}
+          calendars={planning.calendars}
           onChange={change}
         />
       </form>

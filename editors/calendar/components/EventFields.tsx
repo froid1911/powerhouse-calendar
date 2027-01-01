@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { CalendarSnapshot, Conference, Recurrence } from "../lib/api.js";
 import {
+  callOf,
   rangeOf,
   withAllDay,
   withStart,
@@ -12,20 +13,13 @@ import {
   formatRange,
   REPEAT_LABELS,
 } from "../lib/schedule.js";
+import type { CalendarOption } from "../lib/private/calendars.js";
 import type { Plan } from "../lib/use-plan.js";
+import { ColorChoice } from "./ColorChoice.js";
 import { Icon, type IconName } from "./icons.js";
 import { PeoplePicker } from "./PeoplePicker.js";
+import { CalendarChoice, calendarNote } from "./private/CalendarChoice.js";
 import { Input, Select } from "./ui.js";
-
-const COLORS = [
-  { value: "", label: "Blue" },
-  { value: "leaf", label: "Green" },
-  { value: "grape", label: "Purple" },
-  { value: "coral", label: "Orange" },
-  { value: "sun", label: "Yellow" },
-  { value: "rose", label: "Pink" },
-  { value: "slate", label: "Grey" },
-];
 
 const REMINDERS = [
   { value: "", label: "No reminder" },
@@ -62,6 +56,7 @@ export function EventFields({
   snapshot,
   me,
   live,
+  calendars,
   onChange,
 }: {
   plan: Plan;
@@ -69,9 +64,13 @@ export function EventFields({
   me: string;
   /** Whether this Switchboard can hold calls in meeting rooms. */
   live: boolean;
+  calendars: CalendarOption[];
   onChange: (form: EventForm) => void;
 }) {
   const range = rangeOf(form);
+  const call = callOf(form);
+  const isPrivate = form.calendar === "private";
+  const note = calendarNote(form, event);
   const set = (more: Partial<EventForm>) => onChange({ ...form, ...more });
 
   const busy = new Map<string, string>();
@@ -93,8 +92,20 @@ export function EventFields({
   }
 
   return (
-    <div className="grid gap-x-8 gap-y-6 md:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+    <div
+      className={`grid gap-x-8 gap-y-6 ${isPrivate ? "" : "md:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]"}`}
+    >
       <div className="space-y-5">
+        {(calendars.length > 1 || note) && (
+          <Row icon="calendar">
+            <CalendarChoice
+              calendars={calendars}
+              form={form}
+              onChange={onChange}
+            />
+            {note && <p className="mt-2 text-sm text-(--cal-dim)">{note}</p>}
+          </Row>
+        )}
         <Row icon="clock">
           {/* The two dates stand in a column, and so do the times. */}
           <div className="flex flex-wrap items-center gap-2 max-md:flex-col max-md:items-stretch!">
@@ -207,7 +218,9 @@ export function EventFields({
             aria-label="Video call"
             className="inline-flex rounded-full bg-(--cal-hover) p-1 text-sm whitespace-nowrap"
           >
-            {CONFERENCES.map((option) => (
+            {CONFERENCES.filter(
+              ({ value }) => value !== "ROOM" || !isPrivate,
+            ).map((option) => (
               <label
                 key={option.value}
                 className="cursor-pointer rounded-full px-4 py-1.5 max-sm:px-3 has-checked:bg-(--cal-accent) has-checked:font-medium has-checked:text-(--cal-on-accent) has-focus-visible:outline-2"
@@ -216,21 +229,21 @@ export function EventFields({
                   type="radio"
                   name="conference"
                   className="sr-only"
-                  checked={form.conference === option.value}
+                  checked={call === option.value}
                   onChange={() => set({ conference: option.value })}
                 />
                 {option.label}
               </label>
             ))}
           </div>
-          {form.conference === "ROOM" && (
+          {call === "ROOM" && (
             <p className="mt-2 text-sm text-(--cal-dim)">
               {live
                 ? "The event gets its own room for video, screen sharing and chat."
                 : "Video calls aren't set up here yet, so nobody could join."}
             </p>
           )}
-          {form.conference === "LINK" && (
+          {call === "LINK" && (
             <div className="mt-2 space-y-1.5">
               <Input
                 type="url"
@@ -288,44 +301,29 @@ export function EventFields({
                 </option>
               ))}
             </Select>
-            <div role="radiogroup" aria-label="Colour" className="flex gap-1.5">
-              {COLORS.map((option) => (
-                <label
-                  key={option.value}
-                  title={option.label}
-                  data-hue={option.value}
-                  className="grid size-7 cursor-pointer place-items-center rounded-full bg-(--hue) text-(--hue-ink) has-focus-visible:outline-2 has-focus-visible:outline-offset-2"
-                >
-                  <input
-                    type="radio"
-                    name="color"
-                    aria-label={option.label}
-                    className="sr-only"
-                    checked={form.color === option.value}
-                    onChange={() => set({ color: option.value })}
-                  />
-                  {form.color === option.value && (
-                    <Icon name="check" className="text-base" />
-                  )}
-                </label>
-              ))}
-            </div>
+            <ColorChoice
+              value={form.color}
+              isPrivate={isPrivate}
+              onChange={(color) => set({ color })}
+            />
           </div>
         </Row>
       </div>
-      <section
-        aria-label="Guests"
-        className="md:border-l md:border-(--cal-line) md:pl-8"
-      >
-        <h3 className="mb-3 text-sm font-medium">Guests</h3>
-        <PeoplePicker
-          members={snapshot.members}
-          guests={form.guests}
-          organizerId={event?.createdBy ?? me}
-          busy={busy}
-          onChange={(guests) => set({ guests })}
-        />
-      </section>
+      {!isPrivate && (
+        <section
+          aria-label="Guests"
+          className="md:border-l md:border-(--cal-line) md:pl-8"
+        >
+          <h3 className="mb-3 text-sm font-medium">Guests</h3>
+          <PeoplePicker
+            members={snapshot.members}
+            guests={form.guests}
+            organizerId={event?.createdBy ?? me}
+            busy={busy}
+            onChange={(guests) => set({ guests })}
+          />
+        </section>
+      )}
     </div>
   );
 }

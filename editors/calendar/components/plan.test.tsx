@@ -103,7 +103,7 @@ it("marks a day of the month, and the mark can be pressed", () => {
 it("asks about the event, or about its changes", () => {
   const ask = (event?: CalendarEvent) => {
     const plan = planOf(wholeDay(2), true, { isAsking: true, event });
-    const planning = { plan } as Planning;
+    const planning = { plan, calendars: [] as unknown } as Planning;
     return renderToString(<PlanCard planning={planning} me="ada" />);
   };
   expect(ask()).toContain("Discard this event?");

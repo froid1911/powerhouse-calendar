@@ -1,4 +1,5 @@
 import type { CSSProperties, PointerEvent, ReactNode } from "react";
+import { eventHue } from "../lib/private/calendars.js";
 import type { Entry } from "../lib/schedule.js";
 
 export type OpenEntry = (entry: Entry, anchor: DOMRect) => void;
@@ -39,7 +40,7 @@ export function EventChip({
     <button
       type="button"
       aria-label={label}
-      data-hue={entry.event.color ?? ""}
+      data-hue={eventHue(entry.event)}
       data-answer={answerOf(entry, me)}
       style={style}
       onPointerDown={onPointerDown}

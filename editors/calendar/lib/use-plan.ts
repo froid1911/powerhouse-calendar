@@ -4,6 +4,7 @@
  */
 import { useRef, useState } from "react";
 import type { CalendarEvent, EventInput } from "./api.js";
+import type { CalendarKind, CalendarOption } from "./private/calendars.js";
 import {
   formOf,
   inputOf,
@@ -37,7 +38,13 @@ let count = 0;
 
 export function usePlan(
   live: boolean,
-  onSave: (input: EventInput, event?: CalendarEvent) => Promise<boolean>,
+  /** Those that an event can be in. */
+  calendars: CalendarOption[],
+  onSave: (
+    input: EventInput,
+    calendar: CalendarKind,
+    event?: CalendarEvent,
+  ) => Promise<boolean>,
 ) {
   const [plan, setPlan] = useState<Plan | null>(null);
   const first = useRef<EventForm | null>(null);
@@ -62,6 +69,7 @@ export function usePlan(
 
   return {
     plan,
+    calendars,
     isTyped,
     start(draft: Draft, isFull = false) {
       const form = formOf(draft, live);
@@ -100,7 +108,7 @@ export function usePlan(
       }
       patch({ problem: null, isSaving: true, isAsking: false });
       const input = inputOf(plan.form, range, plan.event?.timezone);
-      const isSaved = await onSave(input, plan.event);
+      const isSaved = await onSave(input, plan.form.calendar, plan.event);
       setPlan((now) => {
         if (now?.id !== plan.id) return now;
         return isSaved ? null : { ...now, isSaving: false };

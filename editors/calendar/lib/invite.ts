@@ -98,14 +98,20 @@ export function mailtoLink(event: CalendarEvent, link: string | null): string {
   return mail + encodeUpTo(more, LONGEST_MAIL - mail.length);
 }
 
-export function downloadIcs(event: IcsEvent, link: string | null): void {
-  const file = eventToIcs(event, { url: link });
-  const url = URL.createObjectURL(
-    new Blob([file], { type: "text/calendar;charset=utf-8" }),
-  );
+/** The link is never part of the page, where Connect counts presses on links. */
+export function downloadFile(name: string, content: Blob): void {
+  const url = URL.createObjectURL(content);
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = `${event.title.replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "") || "event"}.ics`;
+  anchor.download = name;
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function downloadIcs(event: IcsEvent, link: string | null): void {
+  const file = eventToIcs(event, { url: link });
+  downloadFile(
+    `${event.title.replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "") || "event"}.ics`,
+    new Blob([file], { type: "text/calendar;charset=utf-8" }),
+  );
 }

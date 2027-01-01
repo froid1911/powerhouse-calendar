@@ -57,6 +57,8 @@ export type CalendarEvent = {
   recurrence: Recurrence | null;
   recurrenceUntil: string | null;
   updatedAt: string;
+  /** Only in the browser: it belongs to the person's own private calendar. */
+  isPrivate?: true;
 };
 
 /** What adding or removing a member did to their access to the drive. */

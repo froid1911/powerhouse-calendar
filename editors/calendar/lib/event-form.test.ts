@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import type { CalendarEvent } from "./api.js";
 import {
   formOf,
   inputOf,
@@ -8,6 +9,7 @@ import {
   withAllDay,
   withRange,
   withStart,
+  type EventForm,
 } from "./event-form.js";
 
 const start = new Date("2027-01-06T10:00");
@@ -61,6 +63,34 @@ it("asks before typed words go, not before a time does", () => {
   expect(isTouched(moved, form, true)).toBe(false);
   expect(isTouched(moved, form, false)).toBe(true);
   expect(isTouched({ ...moved, title: "Lunch" }, form, true)).toBe(true);
+});
+
+it("takes guests and the room away from a private event, and gives them back", () => {
+  const range = { start, end };
+  const ben = { id: "0xben", name: "Ben", email: null };
+  const shared = { ...form, guests: [me, ben] };
+  const mine = { ...shared, calendar: "private" as const };
+  expect(inputOf(mine, range)).toMatchObject({
+    ...{ conference: "NONE", attendeeIds: [], guestEmails: [] },
+  });
+  expect(inputOf({ ...mine, calendar: "shared" }, range)).toMatchObject({
+    ...{ conference: "ROOM", attendeeIds: [me.id, "0xben"] },
+  });
+  const link = { conference: "LINK", conferenceUrl: "https://a.example/b" };
+  expect(inputOf({ ...mine, ...link } as EventForm, range)).toMatchObject(link);
+  // The calendar of a new event is chosen again with one press.
+  expect(isTouched({ ...form, calendar: "private" }, form, true)).toBe(false);
+  expect(isTouched({ ...form, calendar: "private" }, form, false)).toBe(true);
+});
+
+it("opens a new event in the calendar that is asked for", () => {
+  const draft = { start, end, allDay: false, guests: [me] };
+  expect(formOf(draft, true).calendar).toBe("shared");
+  expect(formOf({ ...draft, calendar: "private" }, true).calendar).toBe(
+    "private",
+  );
+  const event = { isPrivate: true, reminders: [] } as unknown as CalendarEvent;
+  expect(formOf({ ...draft, event }, true).calendar).toBe("private");
 });
 
 it("says what is wrong, and hands over what is right", () => {

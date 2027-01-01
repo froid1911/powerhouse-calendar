@@ -42,6 +42,7 @@ import { useWeekStart } from "../../lib/week-start.js";
 import { EventChip, type OpenEntry } from "../EventChip.js";
 import { OffHours } from "../OffHours.js";
 import { PlanMark } from "../PlanMark.js";
+import { EventTitle, spokenTitle } from "../private/EventTitle.js";
 import { STRIP } from "./PlanSheet.js";
 
 const HOUR_KEY = "calendar:hour";
@@ -433,7 +434,7 @@ const HeadPage = memo(function HeadPage({
             }}
             className="mx-px mb-0.5 rounded px-1 text-[11px]! leading-[18px]! font-medium whitespace-nowrap"
           >
-            {entry.event.title}
+            <EventTitle event={entry.event} />
           </EventChip>
         ))}
         {days.map((day, index) =>
@@ -564,7 +565,7 @@ function HourChip({
       entry={entry}
       me={me}
       onOpen={onOpen}
-      label={`${entry.event.title}, ${formatRange(entry.start, entry.end)}`}
+      label={`${spokenTitle(entry.event)}, ${formatRange(entry.start, entry.end)}`}
       className={`absolute flex flex-col rounded-md ${look} ${isPast ? "saturate-50" : ""}`}
       style={{
         top: `calc(${size(start)} + 1px)`,
@@ -576,7 +577,7 @@ function HourChip({
       <span
         className={`font-semibold ${isShort ? "truncate" : isWide ? "[overflow-wrap:anywhere]" : ""}`}
       >
-        {entry.event.title}
+        <EventTitle event={entry.event} />
       </span>
       {isWide && !isShort && (
         <span className="truncate opacity-85">

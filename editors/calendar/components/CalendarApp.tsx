@@ -20,7 +20,6 @@ import {
   atMinute,
   dateKey,
   entryAt,
-  nextEventId,
   shiftDate,
   startOfDay,
   viewTitle,
@@ -30,6 +29,13 @@ import {
   type ScheduleView,
 } from "../lib/schedule.js";
 import { plainError } from "../lib/plain-error.js";
+import {
+  kindOf,
+  showCalendar,
+  type CalendarKind,
+} from "../lib/private/calendars.js";
+import { saveEvent } from "../lib/private/save-event.js";
+import { useCalendars } from "../lib/private/use-calendars.js";
 import { useBack } from "../lib/phone/back.js";
 import { useLast, useLeaving } from "../lib/phone/leaving.js";
 import { useBehindBody } from "../lib/phone/page-mark.js";
@@ -53,6 +59,8 @@ import { Meeting, useCall } from "./meeting/Meeting.js";
 import { MonthGrid } from "./MonthGrid.js";
 import { PhoneCalendar } from "./phone/PhoneCalendar.js";
 import { PlanCard } from "./PlanCard.js";
+import { Calendars } from "./private/Calendars.js";
+import { PrivateNotice } from "./private/PrivateNotice.js";
 import { SettingsDialog } from "./SettingsDialog.js";
 import { CallPill, Sidebar } from "./Sidebar.js";
 import { TimeGrid } from "./TimeGrid.js";
@@ -100,6 +108,8 @@ export function CalendarApp() {
     eventLink,
     api,
   } = calendar;
+  const { mine, shown, all, inView, mayShare, options, usual, write } =
+    useCalendars(calendar);
   const navigation = usePHNavigation();
   const call = useCall();
   const [view, setView] = useState(initialView);
@@ -125,19 +135,19 @@ export function CalendarApp() {
     [view, date, firstDay],
   );
   const live = features?.live ?? false;
-  const planning = usePlan(live, save);
+  const planning = usePlan(live, options, save);
   const { plan } = planning;
   /** The view that a press on a date led away from, for "back" on a phone. */
   const [cameFrom, setCameFrom] = useState<ScheduleView | null>(null);
-  const canCreate = me ? can(me.role, "createEvent", true) : false;
-  const guestApi = canCreate && features?.live ? api : null;
+  const canCreate = options.length > 0;
+  const guestApi = mayShare && features?.live ? api : null;
   const knocks = knockText(
     useWaiting(
       api,
       !meeting && call.status !== "idle" && call.roomId ? call.roomId : null,
     ),
   );
-  useReminders(snapshot, identity.id, (text) => notify(text, "info"));
+  useReminders(all, identity.id, (text) => notify(text, "info"));
   useBack(phone && cameFrom !== null, () => {
     if (cameFrom) chooseView(cameFrom);
   });
@@ -161,6 +171,14 @@ export function CalendarApp() {
       !days.some((day) => dateKey(day) === planned)
     )
       setDate(startOfDay(plan.range.start));
+  }
+
+  // What somebody plans for themselves goes as they sign out.
+  const [reader, setReader] = useState(identity.id);
+  if (!sameId(reader, identity.id)) {
+    setReader(identity.id);
+    if (plan?.form.calendar === "private" || plan?.event?.isPrivate)
+      planning.discard();
   }
 
   // The address names the open meeting, so a reload or a copied address leads back to it.
@@ -187,6 +205,7 @@ export function CalendarApp() {
   useEffect(() => {
     if ((asked && asked !== "gone") || !eventInUrl()) return;
     if (asked) notify("This event isn't in the calendar any more.", "info");
+    else showCalendar("shared", true);
     navigation.setSearch(
       (before) => ({ ...before, event: undefined, on: undefined }),
       { replace: true },
@@ -194,19 +213,16 @@ export function CalendarApp() {
   }, [asked, notify, navigation]);
 
   // Somebody deleted the event that is open.
-  if (
-    open &&
-    snapshot &&
-    !snapshot.events.some(({ id }) => id === open.entry.event.id)
-  )
+  if (open && all && !all.events.some(({ id }) => id === open.entry.event.id))
     setOpen(null);
 
   const canEdit = useCallback(
-    (entry: Entry) =>
-      me
+    ({ event }: Entry) =>
+      event.isPrivate ||
+      (me
         ? can(me.role, "editAnyEvent", false) ||
-          can(me.role, "editOwnEvent", sameId(entry.event.createdBy, me.id))
-        : false,
+          can(me.role, "editOwnEvent", sameId(event.createdBy, me.id))
+        : false),
     [me],
   );
 
@@ -264,16 +280,17 @@ export function CalendarApp() {
     allDay: boolean,
     { guestId, isFull = false }: { guestId?: string; isFull?: boolean } = {},
   ) {
-    if (!snapshot || !me || !canCreate || open) return;
+    if (!snapshot || !canCreate || open) return;
     const guests = snapshot.members.filter(
-      (member) => member.id === me.id || member.id === guestId,
+      (member) => member.id === me?.id || member.id === guestId,
     );
     planning.start(
       {
         start,
         end,
         allDay,
-        guests: guests.sort((a) => (a.id === me.id ? -1 : 1)),
+        guests: guests.sort((a) => (a.id === me?.id ? -1 : 1)),
+        calendar: guestId ? "shared" : usual,
       },
       isFull,
     );
@@ -285,8 +302,16 @@ export function CalendarApp() {
     if (plan) {
       const guest = snapshot?.members.find((member) => member.id === guestId);
       const { guests } = plan.form;
-      if (guest && !guests.some(({ id }) => id === guest.id))
-        planning.change({ ...plan.form, guests: [...guests, guest] });
+      // Nobody else can be in a private event, so it becomes a shared one. An
+      // event that is private already only does so in its form.
+      if (guest && !plan.event?.isPrivate) {
+        const isThere = guests.some(({ id }) => id === guest.id);
+        planning.change({
+          ...plan.form,
+          calendar: "shared",
+          guests: isThere ? guests : [...guests, guest],
+        });
+      }
       planning.open();
       return;
     }
@@ -321,20 +346,20 @@ export function CalendarApp() {
 
   async function save(
     input: EventInput,
+    to: CalendarKind,
     existing?: CalendarEvent,
   ): Promise<boolean> {
-    const id = existing?.id ?? nextEventId();
-    let saved: CalendarEvent | undefined;
-    const ok = await run("save the event", async (from) => {
-      const next = await (existing
-        ? from.updateEvent(id, input)
-        : from.createEvent(id, input));
-      saved = next.events.find((event) => event.id === id);
-      return next;
-    });
-    if (!ok) return false;
+    const result = await saveEvent(write, to, input, existing);
+    if (!result) return false;
+    const { event: saved, isLeft } = result;
+    // It is never saved out of sight.
+    showCalendar(to, true);
     const before = new Set(existing?.attendees.map((attendee) => attendee.id));
-    if (saved && outsideGuests(saved).some((guest) => !before.has(guest.id)))
+    if (isLeft) notify(isLeft, "error");
+    else if (
+      saved &&
+      outsideGuests(saved).some((guest) => !before.has(guest.id))
+    )
       setInvited(saved);
     else if (!phone) notify(existing ? "Changes saved" : "Event created");
     // On a phone a message would cover the calendar: it shows the event itself.
@@ -348,7 +373,7 @@ export function CalendarApp() {
     const shift = start.getTime() - entry.start.getTime();
     const startAt = new Date(Date.parse(event.startAt) + shift);
     const endAt = new Date(startAt.getTime() + end.getTime() - start.getTime());
-    void run("move the event", (from) =>
+    void write(kindOf(event), "move the event", (from) =>
       from.updateEvent(event.id, {
         startAt: startAt.toISOString(),
         endAt: endAt.toISOString(),
@@ -402,7 +427,7 @@ export function CalendarApp() {
     );
   }
 
-  if (status === "error" || !snapshot) {
+  if (status === "error" || !snapshot || !all || !inView) {
     return (
       <div className="cal-app grid h-full min-h-96 place-items-center bg-(--cal-canvas) p-6">
         {status === "loading" && (
@@ -444,7 +469,7 @@ export function CalendarApp() {
   const shownEntry = phone && openPhase === "leaving" ? lastOpen : open;
   const openEvent =
     shownEntry &&
-    snapshot.events.find((event) => event.id === shownEntry.entry.event.id);
+    all.events.find((event) => event.id === shownEntry.entry.event.id);
   const openEntry: OpenEntry = (entry, anchor) => setOpen({ entry, anchor });
   const lookingNotice = !me && looking && (
     <div className="mx-4 mb-3 flex shrink-0 flex-wrap items-center gap-3 rounded-2xl bg-(--cal-soft) px-5 py-3 text-sm text-(--cal-on-soft)">
@@ -462,22 +487,35 @@ export function CalendarApp() {
     </div>
   );
 
+  const notices = (
+    <>
+      {lookingNotice}
+      <PrivateNotice mine={mine} notify={notify} />
+    </>
+  );
+  const calendars = (
+    <Calendars name={snapshot.name} shown={shown} mine={mine} />
+  );
+
   return (
     <div
       className={`cal-app relative flex h-full flex-col overflow-hidden bg-(--cal-canvas) ${phone ? "" : "min-h-[36rem]"}`}
     >
       {phone ? (
         <PhoneCalendar
-          snapshot={snapshot}
+          snapshot={inView}
+          everything={all}
           view={view}
           date={date}
           me={identity.id}
           live={live}
           planning={planning}
           canCreate={canCreate}
+          mayShare={mayShare}
+          calendars={calendars}
           startingCall={startingCall}
           call={callPill}
-          notice={lookingNotice}
+          notice={notices}
           guard={guard}
           onView={chooseView}
           onDate={setDate}
@@ -544,16 +582,18 @@ export function CalendarApp() {
             </div>
           </header>
 
-          {lookingNotice}
+          {notices}
 
           <div className="flex min-h-0 flex-1">
             {sidebar && (
               <aside className="w-68 shrink-0 max-lg:absolute max-lg:inset-y-0 max-lg:top-16 max-lg:left-0 max-lg:z-30 max-lg:rounded-r-3xl max-lg:bg-(--cal-canvas) max-lg:shadow-(--cal-shadow)">
                 <Sidebar
-                  snapshot={snapshot}
+                  snapshot={inView}
                   date={date}
                   me={identity.id}
                   canCreate={canCreate}
+                  mayShare={mayShare}
+                  calendars={calendars}
                   live={live}
                   startingCall={startingCall}
                   onDate={(day) => setDate(startOfDay(day))}
@@ -572,7 +612,7 @@ export function CalendarApp() {
               >
                 {(view === "day" || view === "week") && (
                   <TimeGrid
-                    snapshot={snapshot}
+                    snapshot={inView}
                     days={days}
                     me={identity.id}
                     plan={plan}
@@ -588,7 +628,7 @@ export function CalendarApp() {
                 )}
                 {view === "month" && (
                   <MonthGrid
-                    snapshot={snapshot}
+                    snapshot={inView}
                     date={date}
                     me={identity.id}
                     plan={plan}
@@ -604,7 +644,7 @@ export function CalendarApp() {
                 )}
                 {view === "agenda" && (
                   <Agenda
-                    snapshot={snapshot}
+                    snapshot={inView}
                     date={date}
                     onOpen={openEntry}
                     onJoin={(entry) => join(entry.event)}
@@ -612,7 +652,12 @@ export function CalendarApp() {
                   />
                 )}
               </main>
-              <PlanCard planning={planning} me={identity.id} />
+              <PlanCard
+                // Whoever signs in next sees nothing of it.
+                key={identity.id}
+                planning={planning}
+                me={identity.id}
+              />
             </div>
           </div>
         </>
@@ -626,7 +671,7 @@ export function CalendarApp() {
           whole={phone ? openPhase : null}
           snapshot={snapshot}
           me={identity.id}
-          canEdit={canEdit(shownEntry.entry)}
+          canEdit={canEdit({ ...shownEntry.entry, event: openEvent })}
           canAnswer={Boolean(me)}
           guestApi={guestApi}
           answersApi={live ? api : null}
@@ -635,8 +680,10 @@ export function CalendarApp() {
           onJoin={() => join(openEvent)}
           onEdit={() => edit({ ...shownEntry.entry, event: openEvent })}
           onRemove={async () => {
-            const removed = await run("delete the event", (from) =>
-              from.removeEvent(openEvent.id),
+            const removed = await write(
+              kindOf(openEvent),
+              "delete the event",
+              (from) => from.removeEvent(openEvent.id),
             );
             if (removed) {
               setOpen(null);
@@ -658,7 +705,7 @@ export function CalendarApp() {
         <EventDialog
           key={plan.id}
           planning={planning}
-          snapshot={snapshot}
+          snapshot={all}
           me={identity.id}
           live={live}
         />
@@ -666,6 +713,7 @@ export function CalendarApp() {
       {settings && (
         <SettingsDialog
           calendar={calendar}
+          mine={mine}
           onClose={() => setSettings(false)}
         />
       )}

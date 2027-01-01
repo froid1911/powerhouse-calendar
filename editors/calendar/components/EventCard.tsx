@@ -20,10 +20,12 @@ import {
   type GuestAnswersApi,
 } from "../lib/use-guest-answers.js";
 import { useGuestLink, type GuestLinkApi } from "../lib/use-guest-link.js";
+import { eventHue } from "../lib/private/calendars.js";
 import { entryWhen, REPEAT_LABELS, type Entry } from "../lib/schedule.js";
 import { GuestAnswerLine } from "./GuestAnswerLine.js";
 import { GuestLink } from "./GuestLink.js";
 import { Icon, type IconName } from "./icons.js";
+import { EventTitle, spokenTitle } from "./private/EventTitle.js";
 import { Avatar, Button, IconButton, useDismiss } from "./ui.js";
 
 const WIDTH = 416;
@@ -119,6 +121,7 @@ export function EventCard({
   );
   const [confirming, setConfirming] = useState(false);
   const { event } = entry;
+  const isPrivate = Boolean(event.isPrivate);
   const link = callLink(event, meetingLink);
   const outside = outsideGuests(event);
   const guestRoom =
@@ -176,7 +179,7 @@ export function EventCard({
     <div
       ref={ref}
       role="dialog"
-      aria-label={event.title}
+      aria-label={spokenTitle(event)}
       tabIndex={-1}
       inert={whole === "leaving"}
       style={
@@ -208,11 +211,13 @@ export function EventCard({
         {canEdit && (
           <IconButton icon="edit" label="Edit event" onClick={onEdit} />
         )}
-        <IconButton
-          icon="link"
-          label="Copy a link to this event"
-          onClick={() => onCopy(eventLink(entry))}
-        />
+        {!isPrivate && (
+          <IconButton
+            icon="link"
+            label="Copy a link to this event"
+            onClick={() => onCopy(eventLink(entry))}
+          />
+        )}
         {outside.length > 0 && (
           <IconButton
             icon="mail"
@@ -224,15 +229,17 @@ export function EventCard({
             }
           />
         )}
-        <IconButton
-          icon="download"
-          label="Download for another calendar"
-          onClick={() => {
-            // With people from outside, the file is for them.
-            if (outside.length === 0) downloadIcs(event, link);
-            else void linkForGuests().then((url) => downloadIcs(event, url));
-          }}
-        />
+        {!isPrivate && (
+          <IconButton
+            icon="download"
+            label="Download for another calendar"
+            onClick={() => {
+              // With people from outside, the file is for them.
+              if (outside.length === 0) downloadIcs(event, link);
+              else void linkForGuests().then((url) => downloadIcs(event, url));
+            }}
+          />
+        )}
         {canEdit && (
           <IconButton
             icon="trash"
@@ -245,11 +252,11 @@ export function EventCard({
       <div
         className={`min-h-0 space-y-4 overflow-y-auto px-5 pt-1 pb-5 ${whole ? "flex-1 space-y-5! overscroll-contain" : ""}`}
       >
-        <div className="flex gap-4" data-hue={event.color ?? ""}>
+        <div className="flex gap-4" data-hue={eventHue(event)}>
           <span className="mt-2 ml-0.5 size-4 shrink-0 rounded-md bg-(--hue)" />
           <div className="min-w-0">
             <h2 className="text-[1.375rem] leading-7 [overflow-wrap:anywhere]">
-              {event.title}
+              <EventTitle event={event} />
             </h2>
             <p className="mt-1 text-sm text-(--cal-dim)">
               {entryWhen({ ...entry, allDay: event.allDay })}
@@ -257,6 +264,11 @@ export function EventCard({
                 <span className="block">{REPEAT_LABELS[event.recurrence]}</span>
               )}
             </p>
+            {isPrivate && (
+              <p className="text-sm text-(--cal-dim)">
+                Private. Only on this device
+              </p>
+            )}
           </div>
         </div>
         {confirming && (
@@ -266,8 +278,9 @@ export function EventCard({
           >
             <p>
               {event.recurrence
-                ? "Delete this event and all its repeats for everyone?"
-                : "Delete this event for everyone?"}
+                ? "Delete this event and all its repeats"
+                : "Delete this event"}
+              {isPrivate ? "?" : " for everyone?"}
             </p>
             <div className="mt-3 flex gap-2">
               <Button
@@ -289,7 +302,7 @@ export function EventCard({
               <Button variant="primary" onClick={onJoin}>
                 Join the call
               </Button>
-              {link && (
+              {link && !isPrivate && (
                 <IconButton
                   icon="copy"
                   label={
@@ -328,51 +341,53 @@ export function EventCard({
               : `Reminder ${event.reminders[0].minutesBefore} minutes before`}
           </Line>
         )}
-        <Line icon="people">
-          <p>
-            {everybody === 1 ? "1 guest" : everybody + " guests"}
-            <span className="block text-xs text-(--cal-dim)">
-              {countAnswers([
-                ...event.attendees.map(({ response }) => response),
-                ...answers.map(({ answer }) => answer),
-              ])}
-            </span>
-          </p>
-          <ul className="mt-2 space-y-1.5">
-            {event.attendees.map((attendee) => (
-              <li key={attendee.id} className="flex items-center gap-3">
-                <Avatar
-                  id={attendee.id}
-                  name={attendee.name}
-                  className="size-7 text-[11px]"
+        {!isPrivate && (
+          <Line icon="people">
+            <p>
+              {everybody === 1 ? "1 guest" : everybody + " guests"}
+              <span className="block text-xs text-(--cal-dim)">
+                {countAnswers([
+                  ...event.attendees.map(({ response }) => response),
+                  ...answers.map(({ answer }) => answer),
+                ])}
+              </span>
+            </p>
+            <ul className="mt-2 space-y-1.5">
+              {event.attendees.map((attendee) => (
+                <li key={attendee.id} className="flex items-center gap-3">
+                  <Avatar
+                    id={attendee.id}
+                    name={attendee.name}
+                    className="size-7 text-[11px]"
+                  />
+                  <span className="min-w-0 flex-1 truncate">
+                    {attendee.name}
+                    {attendee.id === me && " (you)"}
+                  </span>
+                  <span className="text-xs text-(--cal-dim)">
+                    {attendee.response
+                      ? ANSWER_TEXT[attendee.response]
+                      : "No answer yet"}
+                  </span>
+                </li>
+              ))}
+              {answers.map((answer) => (
+                <GuestAnswerLine
+                  key={answer.id}
+                  answer={answer}
+                  onRemove={canEdit ? remove : null}
                 />
-                <span className="min-w-0 flex-1 truncate">
-                  {attendee.name}
-                  {attendee.id === me && " (you)"}
-                </span>
-                <span className="text-xs text-(--cal-dim)">
-                  {attendee.response
-                    ? ANSWER_TEXT[attendee.response]
-                    : "No answer yet"}
-                </span>
-              </li>
-            ))}
-            {answers.map((answer) => (
-              <GuestAnswerLine
-                key={answer.id}
-                answer={answer}
-                onRemove={canEdit ? remove : null}
-              />
-            ))}
-          </ul>
-        </Line>
-        {creator && (
+              ))}
+            </ul>
+          </Line>
+        )}
+        {creator && !isPrivate && (
           <Line icon="edit">
             Created by {creator.id === me ? "you" : creator.name}
           </Line>
         )}
       </div>
-      {canAnswer && (
+      {canAnswer && !isPrivate && (
         <footer className="flex items-center gap-2 border-t border-(--cal-line) px-5 py-3 text-sm">
           <span className="mr-auto font-medium">Are you coming?</span>
           {ANSWERS.map((answer) => (

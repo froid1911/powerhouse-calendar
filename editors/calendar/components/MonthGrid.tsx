@@ -12,13 +12,15 @@ import {
   isSameDay,
   monthDays,
 } from "../lib/schedule.js";
+import { eventHue } from "../lib/private/calendars.js";
 import type { Plan } from "../lib/use-plan.js";
 import { useWeekStart } from "../lib/week-start.js";
 import { EventChip, type OpenEntry } from "./EventChip.js";
+import { EventTitle } from "./private/EventTitle.js";
 
 const VISIBLE = 3;
 /** What the half-open card covers at the end of the month, as in TimeGrid. */
-const CARD = 240;
+const CARD = 288;
 
 export function MonthGrid({
   snapshot,
@@ -144,13 +146,13 @@ export function MonthGrid({
                       onOpen={onOpen}
                       className={`block w-full font-medium ${isSmall ? "rounded px-1 text-[10px]! leading-4! whitespace-nowrap" : "truncate rounded-md px-1.5 py-0.5"}`}
                     >
-                      {entry.event.title}
+                      <EventTitle event={entry.event} />
                     </EventChip>
                   ) : (
                     <button
                       type="button"
                       key={entry.key}
-                      data-hue={entry.event.color ?? ""}
+                      data-hue={eventHue(entry.event)}
                       onClick={(event) => {
                         event.stopPropagation();
                         onOpen(
@@ -165,7 +167,7 @@ export function MonthGrid({
                         {formatTime(entry.start)}
                       </span>
                       <span className="truncate font-medium">
-                        {entry.event.title}
+                        <EventTitle event={entry.event} />
                       </span>
                     </button>
                   ),

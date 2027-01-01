@@ -33,12 +33,15 @@ import { CARD, PlanSheet, type Sheet } from "./PlanSheet.js";
  */
 export function PhoneCalendar({
   snapshot,
+  everything,
   view,
   date,
   me,
   live,
   planning,
   canCreate,
+  mayShare,
+  calendars,
   startingCall,
   call,
   notice,
@@ -55,12 +58,18 @@ export function PhoneCalendar({
   onSettings,
 }: {
   snapshot: CalendarSnapshot;
+  /** With the calendars that are switched off: people are busy all the same. */
+  everything: CalendarSnapshot;
   view: ScheduleView;
   date: Date;
   me: string;
   live: boolean;
   planning: Planning;
   canCreate: boolean;
+  /** Whether others may be in it: for calls, and for events with people. */
+  mayShare: boolean;
+  /** Of the sidebar: which calendars show. */
+  calendars: ReactNode;
   startingCall: boolean;
   /** Leads back to a call that goes on. */
   call: ReactNode;
@@ -258,7 +267,8 @@ export function PhoneCalendar({
             view={view}
             me={me}
             isLeaving={nav === "leaving"}
-            canCreate={canCreate}
+            mayShare={mayShare}
+            calendars={calendars}
             live={live}
             startingCall={startingCall}
             onView={leaving(onView)}
@@ -271,9 +281,11 @@ export function PhoneCalendar({
         )}
       </div>
       <PlanSheet
+        // Whoever signs in next sees nothing of it, also not on its way out.
+        key={me}
         ref={sheet}
         planning={planning}
-        snapshot={snapshot}
+        snapshot={everything}
         me={me}
         live={live}
         isHeld={isHeld}

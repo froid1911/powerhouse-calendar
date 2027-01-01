@@ -25,16 +25,18 @@ import {
   workingHours,
   type Entry,
 } from "../lib/schedule.js";
+import { eventHue } from "../lib/private/calendars.js";
 import { useNow } from "../lib/use-now.js";
 import type { Plan } from "../lib/use-plan.js";
 import { useSteady } from "../lib/use-steady.js";
 import { EventChip, type OpenEntry } from "./EventChip.js";
 import { OffHours } from "./OffHours.js";
 import { PlanMark } from "./PlanMark.js";
+import { EventTitle } from "./private/EventTitle.js";
 
 const HOUR = 52;
 /** What the half-open card covers at the end of the hours. */
-const CARD = 240;
+const CARD = 288;
 const DAY_MINUTES = 1440;
 /** A press that moves less than this is a click. */
 const DRAG_PX = 5;
@@ -356,7 +358,7 @@ export function TimeGrid({
                   }}
                   className="mr-1.5 ml-0.5 truncate rounded-md px-2 font-medium"
                 >
-                  {span.entry.event.title}
+                  <EventTitle event={span.entry.event} />
                 </EventChip>
               ))}
             </div>
@@ -522,7 +524,7 @@ const DayColumn = memo(function DayColumn({
             }}
           >
             <span className={`font-semibold ${short ? "truncate" : lines}`}>
-              {entry.event.title}
+              <EventTitle event={entry.event} />
             </span>
             <span className="truncate opacity-85">
               {short
@@ -548,7 +550,7 @@ const DayColumn = memo(function DayColumn({
       })}
       {ghost && (
         <div
-          data-hue={ghost.entry?.event.color ?? ""}
+          data-hue={ghost.entry ? eventHue(ghost.entry.event) : ""}
           className="pointer-events-none absolute inset-x-0.5 z-10 rounded-lg bg-(--hue) px-2 py-1 text-xs font-medium text-(--hue-ink) shadow-(--cal-shadow)"
           style={{
             top: px(ghost.from < day ? 0 : minutesOf(ghost.from)),
