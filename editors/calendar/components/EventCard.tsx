@@ -161,7 +161,9 @@ export function EventCard({
   useLayoutEffect(() => {
     const card = ref.current;
     if (!card) return;
-    if (whole) return card.focus();
+    // It still waits below the screen: without this the browser scrolls to it,
+    // and the page jumps while it slides in.
+    if (whole) return card.focus({ preventScroll: true });
     const width = card.offsetWidth;
     const right = anchor.right + GAP;
     const left = anchor.left - GAP - width;
