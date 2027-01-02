@@ -3,7 +3,11 @@ import type { CalendarSnapshot } from "../../lib/api.js";
 import { useBack } from "../../lib/phone/back.js";
 import { useRoomForKeyboard } from "../../lib/phone/keyboard.js";
 import { useLeaving, useStanding } from "../../lib/phone/leaving.js";
-import { useBarRoom, usePageMark } from "../../lib/phone/page-mark.js";
+import {
+  useBarRoom,
+  useClearEdge,
+  usePageMark,
+} from "../../lib/phone/page-mark.js";
 import { useSwipe } from "../../lib/phone/use-swipe.js";
 import {
   formatDay,
@@ -101,6 +105,7 @@ export function PhoneCalendar({
   usePageMark("data-cal-nav", nav !== null);
   usePageMark("data-cal-nav-leaving", nav === "leaving");
   useBarRoom(nav !== null);
+  useClearEdge();
   useRoomForKeyboard(true);
   const { behind, standing } = useStanding(nav);
   useBack(standing > 0, () => setSidebar(false), standing);

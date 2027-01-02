@@ -3,7 +3,7 @@
  * attribute of the page itself, which calendar.css goes by. Power Chat does
  * the same with marks of its own.
  */
-import { useLayoutEffect } from "react";
+import { useEffect, useLayoutEffect } from "react";
 
 type Mark = "data-cal-full" | "data-cal-nav" | "data-cal-nav-leaving";
 
@@ -14,6 +14,29 @@ export function usePageMark(mark: Mark, on: boolean): void {
     root.setAttribute(mark, "");
     return () => root.removeAttribute(mark);
   }, [mark, on]);
+}
+
+/**
+ * iOS takes the colour behind the clock from what is fixed or sticky at the
+ * upper edge, as the calendar's heading is, and keeps it on a page that has nothing
+ * there, as Connect's first page. So that page's own colour lies there for a
+ * moment as the app goes. Only iPhones and iPads know -webkit-touch-callout.
+ */
+export function clearEdge(): void {
+  if (!globalThis.CSS?.supports?.("-webkit-touch-callout", "none")) return;
+  const strip = document.createElement("div");
+  strip.style.cssText =
+    "position:fixed;top:0;left:0;right:0;height:12px;pointer-events:none";
+  strip.style.backgroundColor = getComputedStyle(
+    document.documentElement,
+  ).backgroundColor;
+  document.body.append(strip);
+  requestAnimationFrame(() => setTimeout(() => strip.remove(), 100));
+}
+
+/** Calls it when the calendar goes. */
+export function useClearEdge(): void {
+  useEffect(() => clearEdge, []);
 }
 
 /**
