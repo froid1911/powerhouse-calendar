@@ -201,7 +201,7 @@ export function EventCard({
       }
     >
       <div
-        className={`flex justify-end gap-0.5 ${whole ? "px-2 py-1 *:size-11!" : "px-3 pt-3"}`}
+        className={`flex justify-end gap-0.5 ${whole ? "cal-head px-2 py-1 *:size-11!" : "px-3 pt-3"}`}
       >
         {whole && (
           <IconButton

@@ -6,6 +6,7 @@ import {
   type Ref,
 } from "react";
 import type { CalendarSnapshot } from "../../lib/api.js";
+import { onPressMovingField } from "../../lib/phone/keyboard.js";
 import { useLast, useLeaving } from "../../lib/phone/leaving.js";
 import { landingStage, type Stage } from "../../lib/phone/sheet.js";
 import { speedometer, wayOf } from "../../lib/phone/touch.js";
@@ -200,7 +201,7 @@ export function PlanSheet({
           if (isFull) shrink();
           else open();
         }}
-        className="grid h-5 w-full shrink-0 place-items-center"
+        className="cal-head grid h-5 w-full shrink-0 place-items-center"
       >
         <span className="h-1 w-9 rounded-full bg-(--cal-dim)/50" />
       </button>
@@ -249,6 +250,9 @@ export function PlanSheet({
           enterKeyHint="done"
           maxLength={160}
           value={form.title}
+          onMouseDown={(pressed) => {
+            if (!isFull) onPressMovingField(pressed, openAndWrite);
+          }}
           onFocus={() => {
             if (!isFull) open();
           }}

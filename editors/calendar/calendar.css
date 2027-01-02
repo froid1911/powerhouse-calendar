@@ -228,6 +228,22 @@
   animation: cal-fade-out 200ms ease-out forwards;
 }
 
+/* iOS lays a soft edge over the top of a page and blurs what is under it, unless
+   something stands there that is fixed or sticky and nearly as wide as the page.
+   It also takes the colour behind the clock from that. Only iPhones and iPads
+   know -webkit-touch-callout. */
+@supports (-webkit-touch-callout: none) {
+  .cal-head {
+    position: sticky;
+    top: 0;
+    background-color: var(--cal-surface);
+  }
+  .cal-sheet .cal-head {
+    border-radius: inherit;
+    background-color: var(--cal-raised);
+  }
+}
+
 /* A phone's sheet for what is planned (PlanSheet.tsx has the same heights). */
 .cal-sheet {
   --open: 0;

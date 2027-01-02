@@ -129,7 +129,7 @@ export function PhoneCalendar({
         inert={behind}
         className="flex min-h-0 flex-1 flex-col bg-(--cal-surface) pb-[env(safe-area-inset-bottom)]"
       >
-        <header className="flex h-13 shrink-0 items-center gap-1 px-1.5">
+        <header className="cal-head flex h-13 shrink-0 items-center gap-1 px-1.5">
           <IconButton
             icon="menu"
             label="Show the sidebar"

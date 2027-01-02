@@ -8,6 +8,21 @@ import { useEffect } from "react";
 
 const WISH = "interactive-widget";
 
+/**
+ * For a field that goes elsewhere once it is tapped, such as the title of a
+ * card that goes up as the keyboard comes. iPhones and iPads move the whole
+ * page to where the field was, and so past it: there `write` gives it the
+ * keyboard, without that. Only they know -webkit-touch-callout.
+ */
+export function onPressMovingField(
+  press: { preventDefault: () => void },
+  write: () => void,
+): void {
+  if (!globalThis.CSS?.supports?.("-webkit-touch-callout", "none")) return;
+  press.preventDefault();
+  write();
+}
+
 /** By the screen: an open keyboard makes an upright window wider than high. */
 const isUpright = (): boolean =>
   screen.orientation?.type.startsWith("portrait") ??
